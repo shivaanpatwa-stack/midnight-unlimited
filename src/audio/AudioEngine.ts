@@ -15,6 +15,8 @@ export interface EngineAudioState {
   slip: number; // 0..1 tyre screech amount
   nitro: boolean;
   airborne: boolean;
+  rain: number;
+  tunnel: number;
 }
 
 export class AudioEngine {
@@ -27,6 +29,10 @@ export class AudioEngine {
   private screechFilter!: BiquadFilterNode;
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
+  private effectsBus!: GainNode;
+  private rainGain!: GainNode;
+  private engineLevel = 0.85;
+  private effectsLevel = 0.8;
   private nitroGain!: GainNode;
   private noise!: AudioBuffer;
   private volume = 0.6;
@@ -50,6 +56,9 @@ export class AudioEngine {
     this.master.gain.value = this.muted ? 0 : this.volume;
     const comp = ctx.createDynamicsCompressor();
     this.master.connect(comp).connect(ctx.destination);
+    this.effectsBus = ctx.createGain();
+    this.effectsBus.gain.value = this.effectsLevel;
+    this.effectsBus.connect(this.master);
 
     // White noise buffer shared by noise voices.
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -59,11 +68,11 @@ export class AudioEngine {
     // Engine: detuned saw + square through a resonant low-pass.
     this.engineFilter = ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.Q.value = 4;
+    this.engineFilter.Q.value = 2.3;
     this.engineGain = ctx.createGain();
     this.engineGain.gain.value = 0;
     this.engineFilter.connect(this.engineGain).connect(this.master);
-    const types: OscillatorType[] = ['sawtooth', 'square', 'sawtooth'];
+    const types: OscillatorType[] = ['sawtooth', 'triangle', 'sine'];
     const mix = [0.5, 0.25, 0.3];
     for (let i = 0; i < 3; i++) {
       const o = ctx.createOscillator();
@@ -85,7 +94,7 @@ export class AudioEngine {
       f.Q.value = q;
       const g = ctx.createGain();
       g.gain.value = 0;
-      src.connect(f).connect(g).connect(this.master);
+      src.connect(f).connect(g).connect(this.effectsBus);
       src.start();
       return [f, g] as const;
     };
@@ -93,11 +102,18 @@ export class AudioEngine {
     [this.windFilter, this.windGain] = loopNoise('lowpass', 400, 0.7);
     const [, ng] = loopNoise('highpass', 2500, 0.5);
     this.nitroGain = ng;
+    [, this.rainGain] = loopNoise('bandpass', 1900, 0.55);
   }
 
   setVolume(v: number): void {
     this.volume = clamp(v, 0, 1);
     if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.05);
+  }
+
+  setMix(engine: number, effects: number): void {
+    this.engineLevel = engine;
+    this.effectsLevel = effects;
+    if (this.ctx) this.effectsBus.gain.setTargetAtTime(effects, this.ctx.currentTime, 0.05);
   }
 
   setMuted(m: boolean): void {
@@ -114,17 +130,18 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime;
-    const base = (38 + s.rpm * 150) * this.character;
+    const base = (32 + s.rpm * 135) * this.character;
     this.engineOsc[0].frequency.setTargetAtTime(base, t, 0.03);
     this.engineOsc[1].frequency.setTargetAtTime(base * 0.5, t, 0.03);
-    this.engineOsc[2].frequency.setTargetAtTime(base * 1.007, t, 0.03);
-    this.engineFilter.frequency.setTargetAtTime(300 + s.rpm * 1800 + s.throttle * 900, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.06 + s.throttle * 0.09 + s.rpm * 0.04, t, 0.05);
+    this.engineOsc[2].frequency.setTargetAtTime(base * 2.01, t, 0.03);
+    this.engineFilter.frequency.setTargetAtTime((260 + s.rpm * 1250 + s.throttle * 760) * (1 - s.tunnel * 0.32), t, 0.05);
+    this.engineGain.gain.setTargetAtTime((0.06 + s.throttle * 0.09 + s.rpm * 0.04 + s.tunnel * 0.035) * this.engineLevel, t, 0.05);
     this.screechGain.gain.setTargetAtTime(clamp(s.slip, 0, 1) * 0.16 * (s.airborne ? 0 : 1), t, 0.04);
     this.screechFilter.frequency.setTargetAtTime(1400 + s.speed * 12, t, 0.1);
     const wind = clamp(s.speed / 90, 0, 1);
     this.windGain.gain.setTargetAtTime(wind * wind * 0.22, t, 0.1);
     this.windFilter.frequency.setTargetAtTime(300 + wind * 1500, t, 0.1);
+    this.rainGain.gain.setTargetAtTime(s.rain * (0.048 + wind * 0.065) * (1 - s.tunnel), t, 0.12);
     this.nitroGain.gain.setTargetAtTime(s.nitro ? 0.1 : 0, t, 0.05);
   }
 
@@ -142,7 +159,7 @@ export class AudioEngine {
     const g = ctx.createGain();
     g.gain.setValueAtTime(gain, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.effectsBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -171,7 +188,7 @@ export class AudioEngine {
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.06, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(this.effectsBus);
     o.start(t);
     o.stop(t + 0.2);
   }

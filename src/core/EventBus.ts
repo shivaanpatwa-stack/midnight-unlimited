@@ -2,12 +2,16 @@
  * Typed gameplay event bus. Phase 2 systems (UI, progression, audio, missions)
  * subscribe here instead of reaching into engine internals.
  */
+import type { RunResult } from '../game/Run';
 import type { BiomeId } from '../world/Biomes';
 
 export interface GameEvents {
   'state:change': { state: GameStateId; prev: GameStateId };
   'session:start': { seed: number; vehicleId: string };
   'session:reset': {};
+  'session:finish': RunResult;
+  'career:change': {};
+  'countdown:tick': { second: number };
   'drift:start': {};
   'drift:update': { score: number; multiplier: number; angle: number };
   /** banked = false when the drift was lost by crashing. */
@@ -27,7 +31,7 @@ export interface GameEvents {
   'milestone': { distanceKm: number };
 }
 
-export type GameStateId = 'boot' | 'menu' | 'playing' | 'paused';
+export type GameStateId = 'boot' | 'menu' | 'playing' | 'paused' | 'results' | 'photo';
 
 type Handler<T> = (payload: T) => void;
 

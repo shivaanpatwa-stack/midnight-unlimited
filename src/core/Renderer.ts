@@ -7,7 +7,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { GRAPHICS_PRESETS, type GraphicsPreset, type QualityLevel } from './Settings';
+import { GRAPHICS_PRESETS, type GraphicsPreset, type QualityLevel, type UserSettings } from './Settings';
 
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -22,6 +22,8 @@ export class Renderer {
   private frameTimes: number[] = [];
   private adaptTimer = 0;
   envMap: THREE.Texture | null = null;
+  private bloomEnabled = true;
+  private resolutionScale = 1;
 
   constructor(container: HTMLElement, quality: QualityLevel) {
     this.quality = quality;
@@ -37,7 +39,7 @@ export class Renderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
@@ -46,25 +48,65 @@ export class Renderer {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 0.92);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.renderer.info.autoReset = false;
     this.applyPreset();
   }
 
-  setQuality(q: QualityLevel): void {
-    this.quality = q;
-    this.preset = GRAPHICS_PRESETS[q];
-    this.applyPreset();
+  configure(settings: UserSettings): void {
+    const resize = this.quality !== settings.quality || this.resolutionScale !== settings.resolutionScale || this.adaptive !== settings.adaptiveResolution;
+    this.quality = settings.quality;
+    this.preset = GRAPHICS_PRESETS[this.quality];
+    this.resolutionScale = settings.resolutionScale;
+    this.adaptive = settings.adaptiveResolution;
+    this.renderer.shadowMap.enabled = settings.shadows;
+    const samples = this.preset.antialias ? Math.min(2, this.renderer.capabilities.maxSamples) : 0;
+    if (this.composer.renderTarget1.samples !== samples) {
+      this.composer.renderTarget1.samples = this.composer.renderTarget2.samples = samples;
+      this.composer.renderTarget1.dispose();
+      this.composer.renderTarget2.dispose();
+    }
+    this.bloomEnabled = settings.bloom;
+    if (resize) this.applyPreset();
+  }
+
+  private get maxRatio(): number {
+    return Math.min(window.devicePixelRatio, this.preset.maxPixelRatio) * this.resolutionScale;
   }
 
   private applyPreset(): void {
-    const p = this.preset;
-    this.renderer.shadowMap.enabled = p.shadows;
-    this.pixelRatio = Math.min(window.devicePixelRatio, p.maxPixelRatio);
+    this.pixelRatio = this.maxRatio;
     this.resize();
+  }
+
+  buildStudioEnvironment(): THREE.Texture {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x202632);
+    const panel = (w: number, h: number, x: number, y: number, z: number, rx: number, ry: number, color: THREE.Color) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, 0);
+      scene.add(mesh);
+    };
+    for (const z of [-6, -2, 2, 6]) panel(12, 0.6, 0, 5, z, Math.PI / 2, 0, new THREE.Color(4.3, 4.8, 5.5));
+    panel(12, 2.5, -8, 3.2, 0, 0, Math.PI / 2, new THREE.Color(1.5, 2.2, 3.2));
+    panel(10, 1.5, 8, 2, 0, 0, Math.PI / 2, new THREE.Color(4.2, 2.7, 1.5));
+    return this.bakeEnvironment(scene);
+  }
+
+  private bakeEnvironment(scene: THREE.Scene): THREE.Texture {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const target = pmrem.fromScene(scene, 0.04);
+    pmrem.dispose();
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry.dispose();
+      (object.material as THREE.Material).dispose();
+    });
+    return target.texture;
   }
 
   /** Builds a PMREM environment that looks like a night city: dark, with warm and neon light strips. */
   buildEnvironment(): THREE.Texture {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
     const env = new THREE.Scene();
     env.background = new THREE.Color(0x05060c);
     const box = new THREE.Mesh(
@@ -89,8 +131,7 @@ export class Renderer {
     strip(new THREE.Color(0.3, 2.6, 3), 10, 1, 29, 4, -6, -Math.PI / 2);
     strip(new THREE.Color(2.2, 1.6, 3.2), 18, 2, 0, 5, 29, Math.PI);
     strip(new THREE.Color(1.4, 1.2, 1.0), 30, 3, 0, 3, -29, 0);
-    this.envMap = pmrem.fromScene(env, 0.035).texture;
-    pmrem.dispose();
+    this.envMap = this.bakeEnvironment(env);
     return this.envMap;
   }
 
@@ -103,13 +144,12 @@ export class Renderer {
     this.canvas.style.height = h + 'px';
     this.composer.setPixelRatio(this.pixelRatio);
     this.composer.setSize(w, h);
-    // Bloom at reduced resolution is plenty and much cheaper.
-    this.bloom.resolution.set(w * 0.5, h * 0.5);
+
   }
 
   /** Feed frame times; nudges resolution to hold ~60 fps. */
   adapt(dtReal: number): void {
-    if (!this.adaptive) return;
+    if (!this.adaptive || dtReal <= 0) return;
     this.frameTimes.push(dtReal);
     this.adaptTimer += dtReal;
     if (this.adaptTimer < 1.5) return;
@@ -118,10 +158,10 @@ export class Renderer {
     this.frameTimes.length = 0;
     // Use a high percentile so occasional hitches don't trigger changes.
     const p75 = sorted[Math.floor(sorted.length * 0.75)] ?? 0.016;
-    const max = Math.min(window.devicePixelRatio, this.preset.maxPixelRatio);
+    const max = this.maxRatio;
     let next = this.pixelRatio;
-    if (p75 > 1 / 52) next = Math.max(this.preset.minPixelRatio, this.pixelRatio - 0.1);
-    else if (p75 < 1 / 70) next = Math.min(max, this.pixelRatio + 0.05);
+    if (p75 > 1 / 52) next = Math.max(Math.min(max, this.preset.minPixelRatio * this.resolutionScale), this.pixelRatio - 0.1);
+    else if (p75 < 1 / 59) next = Math.min(max, this.pixelRatio + 0.05);
     if (Math.abs(next - this.pixelRatio) > 0.001) {
       this.pixelRatio = next;
       this.resize();
@@ -133,13 +173,21 @@ export class Renderer {
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera): void {
-    if (this.preset.bloom) {
+    this.renderer.info.reset();
+    if (this.bloomEnabled) {
       this.renderPass.scene = scene;
       this.renderPass.camera = camera;
       this.composer.render();
     } else {
       this.renderer.render(scene, camera);
     }
+  }
+
+  capture(): Promise<Blob> {
+    return new Promise((resolve, reject) => this.canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('The browser could not capture this frame.'));
+    }, 'image/png'));
   }
 
   get info() {

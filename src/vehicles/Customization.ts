@@ -9,6 +9,12 @@ export type Finish = 'gloss' | 'metallic' | 'matte' | 'pearl';
 export type WheelDesign = 'spoke5' | 'mesh' | 'dish' | 'turbine' | 'split6';
 export type SpoilerType = 'none' | 'ducktail' | 'wing' | 'gtwing';
 export type BodyKit = 'stock' | 'street' | 'widebody';
+export type Bumper = 'stock' | 'track' | 'club';
+export type Livery = 'none' | 'twin-stripe' | 'split' | 'sweep';
+export type Decal = 'none' | 'number' | 'midnight';
+export const BUMPERS: Bumper[] = ['stock', 'track', 'club'];
+export const LIVERIES: Livery[] = ['none', 'twin-stripe', 'split', 'sweep'];
+export const DECALS: Decal[] = ['none', 'number', 'midnight'];
 
 export interface PerformanceUpgrades {
   /** 0..3 each. */
@@ -26,6 +32,9 @@ export interface CustomizationConfig {
   wheelColor: string;
   spoiler: SpoilerType;
   bodyKit: BodyKit;
+  bumper: Bumper;
+  livery: Livery;
+  decal: Decal;
   underglow: string | null; // null = off
   headlightColor: string;
   /** 0 = clear, 1 = limo black. */
@@ -55,6 +64,7 @@ export function defaultCustomization(def: VehicleDef): CustomizationConfig {
     wheelColor: '#b8bcc4',
     spoiler: 'none',
     bodyKit: 'stock',
+    bumper: 'stock', livery: 'none', decal: 'none',
     underglow: null,
     headlightColor: '#e8f0ff',
     windowTint: 0.55,
@@ -70,8 +80,19 @@ export function mergeCustomization(base: CustomizationConfig, patch: Partial<Cus
   if (!WHEEL_DESIGNS.includes(out.wheelDesign)) out.wheelDesign = base.wheelDesign;
   if (!SPOILERS.includes(out.spoiler)) out.spoiler = base.spoiler;
   if (!BODY_KITS.includes(out.bodyKit)) out.bodyKit = base.bodyKit;
-  out.windowTint = Math.min(1, Math.max(0, out.windowTint));
-  for (const k of ['engine', 'tires', 'nitro', 'weight'] as const) out.performance[k] = Math.min(3, Math.max(0, Math.round(out.performance[k])));
+  if (!BUMPERS.includes(out.bumper)) out.bumper = base.bumper;
+  if (!LIVERIES.includes(out.livery)) out.livery = base.livery;
+  if (!DECALS.includes(out.decal)) out.decal = base.decal;
+  const validColor = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+  for (const key of ['primaryColor', 'secondaryColor', 'wheelColor', 'headlightColor'] as const) {
+    if (!validColor(out[key])) out[key] = base[key];
+  }
+  if (out.underglow !== null && !validColor(out.underglow)) out.underglow = base.underglow;
+  out.windowTint = Number.isFinite(out.windowTint) ? Math.min(1, Math.max(0, out.windowTint)) : base.windowTint;
+  for (const k of ['engine', 'tires', 'nitro', 'weight'] as const) {
+    const level = out.performance[k];
+    out.performance[k] = Number.isFinite(level) ? Math.min(3, Math.max(0, Math.round(level))) : base.performance[k];
+  }
   return out;
 }
 

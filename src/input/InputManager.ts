@@ -73,7 +73,7 @@ export function migrateBindings(saved: Record<string, string[]> | null | undefin
   const custom: Action[] = [];
   for (const a of ACTIONS) {
     const list = saved[a];
-    if (!Array.isArray(list) || list.length === 0) continue;
+    if (!Array.isArray(list)) continue;
     if (legacy && same(list, legacy[a])) continue; // untouched old default
     out[a] = list.filter((c) => typeof c === 'string');
     custom.push(a);
@@ -185,6 +185,15 @@ export class InputManager {
   /** Capture the next key press (for a remapping UI). */
   captureNextKey(cb: (code: string) => void): void {
     this.listening = cb;
+  }
+
+  cancelCapture(): void {
+    this.listening = null;
+  }
+
+  loadBindings(bindings: Record<string, string[]> | null, version: number): void {
+    this.bindings = migrateBindings(bindings, version);
+    this.clear();
   }
 
   resetBindings(): void {

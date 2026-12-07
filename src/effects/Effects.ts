@@ -18,7 +18,8 @@ class SkidMarks {
   private cursor = 0;
   private pos: Float32Array;
   private alpha: Float32Array;
-  private last: (THREE.Vector3 | null)[] = [null, null, null, null];
+  private last = Array.from({ length: 4 }, () => new THREE.Vector3());
+  private grounded = [false, false, false, false];
   private lastR: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
   constructor(segments: number) {
@@ -65,8 +66,9 @@ class SkidMarks {
   /** p: wheel contact point in render space; right: lateral unit vector. */
   add(wheel: number, p: THREE.Vector3, rightX: number, rightZ: number, strength: number): void {
     const last = this.last[wheel];
-    if (!last) {
-      this.last[wheel] = p.clone();
+    if (!this.grounded[wheel]) {
+      this.grounded[wheel] = true;
+      last.copy(p);
       this.lastR[wheel].set(rightX, 0, rightZ);
       return;
     }
@@ -100,7 +102,7 @@ class SkidMarks {
   }
 
   lift(wheel: number): void {
-    this.last[wheel] = null;
+    this.grounded[wheel] = false;
   }
 
   shiftOrigin(dx: number, dy: number, dz: number): void {
@@ -116,7 +118,7 @@ class SkidMarks {
   clear(): void {
     this.alpha.fill(0);
     this.mesh.geometry.attributes.aAlpha.needsUpdate = true;
-    this.last.fill(null);
+    this.grounded.fill(false);
   }
 }
 
@@ -267,7 +269,7 @@ export class Effects {
   /** Attach car-bound effects (nitro flames, wet light streaks) to a new car. */
   attachCar(visual: VehicleVisual): void {
     for (const f of this.flames) f.removeFromParent();
-    for (const s of this.wetStreaks) s.removeFromParent();
+    for (const s of this.wetStreaks) { s.removeFromParent(); s.geometry.dispose(); }
     this.flames = [];
     this.wetStreaks = [];
     for (const p of visual.exhausts) {
@@ -390,19 +392,42 @@ export class Effects {
   }
 
   /** World-level per-frame update. */
-  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number): void {
+  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean): void {
     this.smoke.update(dt, origin);
     this.glow.update(dt, origin);
     this.rain.update(time, camera.position, carVel, rain);
     const lineIntensity = clamp((speed - 55) / 30, 0, 1) * 0.7 + (nitro ? 0.6 : 0);
-    this.speedLines.update(dt, speed, Math.min(1, lineIntensity));
+    this.speedLines.lines.visible = !reducedMotion;
+    if (!reducedMotion) this.speedLines.update(dt, speed, Math.min(1, lineIntensity));
   }
 
   shiftOrigin(dx: number, dy: number, dz: number): void {
     this.skids.shiftOrigin(dx, dy, dz);
   }
 
+  hideCarEffects(): void {
+    for (const flame of this.flames) flame.visible = false;
+    for (const streak of this.wetStreaks) streak.visible = false;
+  }
+
+  dispose(): void {
+    for (const f of this.flames) f.removeFromParent();
+    for (const streak of this.wetStreaks) { streak.removeFromParent(); streak.geometry.dispose(); }
+    this.flameMat.dispose();
+    this.wetMatTail.dispose();
+    this.wetMatHead.dispose();
+    for (const drawable of [...this.group.children, this.speedLines.lines]) {
+      if (drawable instanceof THREE.Mesh || drawable instanceof THREE.Points || drawable instanceof THREE.LineSegments) {
+        drawable.geometry.dispose();
+        (drawable.material as THREE.Material).dispose();
+      }
+    }
+    this.speedLines.lines.removeFromParent();
+    this.group.removeFromParent();
+  }
+
   clear(): void {
+    this.hideCarEffects();
     this.smoke.clear();
     this.glow.clear();
     this.skids.clear();

@@ -59,11 +59,15 @@ varying float vSeed;
 #include <fog_pars_fragment>
 float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + vSeed * 17.13) * 43758.5453); }
 void main() {
-  float tone = 0.65 + 0.35 * fract(vSeed * 3.71);
-  vec3 col = vec3(0.022, 0.024, 0.036) * tone;
+  float tone = 0.55 + 0.45 * fract(vSeed * 3.71);
+  float archetype = fract(vSeed * 0.51);
+  vec3 col = mix(vec3(0.016, 0.022, 0.037), vec3(0.05, 0.044, 0.043), archetype) * tone;
+  col *= (0.72 + 0.28 * (0.5 + 0.5 * vN.x));
   if (abs(vN.y) < 0.5) {
     vec2 uv = abs(vN.x) > 0.5 ? vec2(vLocal.z, vLocal.y) : vec2(vLocal.x, vLocal.y);
-    vec2 cell = vec2(2.6 + fract(vSeed * 7.3) * 1.6, 3.3);
+    vec2 cell = vec2(1.95 + fract(vSeed * 7.3) * 1.6, mix(2.8, 4.1, archetype));
+    float corner = abs(vN.x) > 0.5 ? abs(vLocal.z) : abs(vLocal.x);
+    col *= 0.86 + smoothstep(0.00, 0.13, fract(corner * 0.61)) * 0.25;
     vec2 id = floor(uv / cell);
     vec2 f = fract(uv / cell);
     float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.26, f.y) * step(f.y, 0.78);
@@ -74,7 +78,10 @@ void main() {
     vec3 wc = mix(uWinA, uWinB, step(0.72, h21(id + 7.0)));
     col += win * (lit * wc * (0.35 + 0.9 * h21(id + 3.0)) + (1.0 - lit) * vec3(0.012, 0.016, 0.03));
     // floor separation bands
-    col += vec3(0.012) * step(0.94, f.y);
+    col += vec3(0.017, 0.021, 0.025) * step(0.92, f.y);
+    col += vec3(0.042, 0.034, 0.027) * step(0.87, f.x) * (1.0 - step(0.28, archetype));
+    float lobby = (1.0 - smoothstep(4.0, 4.2, vLocal.y)) * smoothstep(0.4, 0.5, vLocal.y);
+    col += lobby * step(0.19, f.x) * step(f.x, 0.91) * vec3(0.12,0.094,0.07) * (0.3 + fract(vSeed * 13.7));
     // street spill light at the base
     col += vec3(0.06, 0.045, 0.07) * exp(-vLocal.y * 0.22);
   } else {
@@ -128,18 +135,36 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     map: roadTexture(aniso),
     roughnessMap: roadRoughnessTexture(),
     roughness: 0.55,
-    metalness: 0.05,
+    metalness: 0.13,
     envMapIntensity: 1.2,
   });
   const barrier = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const terrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.15 });
   const base = new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 1, envMapIntensity: 0.1 });
   const tunnel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, envMapIntensity: 0.4 });
-  const tunnelLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.62, 0.25).multiplyScalar(2.2) });
+  tunnel.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vTunnel;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTunnel = uv;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vTunnel;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wall = step(vTunnel.x, 0.15) + step(0.85, vTunnel.x);
+        float gap = smoothstep(0.905, 0.98, fract(vTunnel.y));
+        float tiles = smoothstep(0.91, 0.99, fract(vTunnel.y * 7.0)) * wall;
+        float band = wall * step(0.034, min(vTunnel.x, 1.0-vTunnel.x)) * step(min(vTunnel.x, 1.0-vTunnel.x), 0.052);
+        diffuseColor.rgb *= 1.0 - gap * 0.27 - tiles * 0.24;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33,0.18,0.058), band * 0.85);`);
+  };
+  const tunnelLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.74, 0.45).multiplyScalar(2.7), side: THREE.DoubleSide });
+  tunnelLights.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float vFixture;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFixture = uv.y;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFixture;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif (abs(fract(vFixture) - 0.57) > 0.18) discard;');
+  };
   const pole = new THREE.MeshStandardMaterial({ color: 0x3a3d45, roughness: 0.5, metalness: 0.6 });
   const lampHead = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const lightPool = new THREE.MeshBasicMaterial({
-    map: glowTexture(), color: 0xffb46b, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending,
+    map: glowTexture(), color: 0xffe5cc, transparent: true, opacity: 0.40, blending: THREE.AdditiveBlending,
     depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
   });
   const fogUniforms = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
@@ -149,8 +174,8 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     fog: true,
     uniforms: {
       ...fogUniforms,
-      uWinA: { value: new THREE.Color(1.0, 0.72, 0.42).multiplyScalar(1.3) },
-      uWinB: { value: new THREE.Color(0.55, 0.75, 1.0).multiplyScalar(1.2) },
+      uWinA: { value: new THREE.Color(0.62, 0.38, 0.23) },
+      uWinB: { value: new THREE.Color(0.28, 0.41, 0.63) },
       uTime: { value: 0 },
     },
   });
@@ -186,8 +211,8 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     },
     setWetness(w: number) {
       // Wet asphalt: lower roughness and stronger environment reflection.
-      road.roughness = 0.62 - 0.32 * w;
-      road.envMapIntensity = 0.9 + 1.3 * w;
+      road.roughness = 0.74 - 0.34 * w;
+      road.envMapIntensity = 0.7 + 1.5 * w;
       road.color.setScalar(1 - 0.25 * w);
     },
   };

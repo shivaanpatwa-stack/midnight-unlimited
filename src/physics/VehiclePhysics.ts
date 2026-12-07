@@ -65,6 +65,7 @@ export class VehiclePhysics {
   handbrake = false;
   /** Seconds since last wall scrape (for sparks rate limiting). */
   wallContact = 0;
+  surfaceWetness = 0;
   private events: PhysicsEvents;
   private road: Road;
   private proj = { s: 0, d: 0 };
@@ -90,14 +91,17 @@ export class VehiclePhysics {
     this.pos.set(p.x + p.rx * d, p.y, p.z + p.rz * d);
     this.yaw = p.heading;
     this.vel.set(p.fx * speed, 0, p.fz * speed);
+    this.vF = speed;
+    this.vR = this.slip = this.driftExitTimer = this.noStick = 0;
+    this.jumpCooldown = 0;
+    this.nitroActive = false;
     this.yawRate = 0;
     this.onGround = true;
     this.airTime = 0;
     this.roadS = s;
     this.roadD = d;
     this.drifting = false;
-    this.prevGroundY = p.y;
-    this.pos.y = this.road.surfaceHeight(s, d);
+    this.prevGroundY = this.pos.y = this.road.surfaceHeight(s, d);
     this.suspension = this.suspVel = 0;
   }
 
@@ -181,7 +185,7 @@ export class VehiclePhysics {
       this.yawRate += (target - this.yawRate) * damp(this.drifting ? 5 : 9, dt);
 
       // ---------- lateral grip ----------
-      let grip = this.drifting ? st.driftGrip : st.grip;
+      let grip = (this.drifting ? st.driftGrip : st.grip) * (1 - 0.17 * this.surfaceWetness);
       if (input.handbrake) grip *= this.drifting ? 0.55 : 0.4;
       // Throttle in a drift keeps the rear loose; lifting tightens it.
       if (this.drifting) grip *= input.throttle > 0.5 ? 0.85 : 1.4;
@@ -200,7 +204,8 @@ export class VehiclePhysics {
       this.vel.y -= AIR_GRAVITY * dt;
       this.airTime += dt;
       if (this.drifting && this.airTime > 0.3) {
-        // keep drift alive through short hops only
+        this.drifting = false;
+        this.events.onDriftEnd();
       }
     }
     this.yaw += this.yawRate * dt;
@@ -315,7 +320,7 @@ export class VehiclePhysics {
   }
 
   jump(): boolean {
-    if (!this.onGround || this.jumpCooldown > 0) return false;
+    if (!this.onGround || this.jumpCooldown > 0 || this.speed < 6) return false;
     this.vel.y = 7.5;
     this.onGround = false;
     this.noStick = 0.15;

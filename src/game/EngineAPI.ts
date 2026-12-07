@@ -14,11 +14,16 @@ import type { CameraMode } from '../camera/CameraRig';
 import type { CustomizationConfig } from '../vehicles/Customization';
 import type { HandlingStats, VehicleDef } from '../vehicles/VehicleDefs';
 import type { BiomeId } from '../world/Biomes';
+import type { RunMode, RunResult, RunStatus } from './Run';
+import type { PerformanceUpgrades } from '../vehicles/Customization';
 import type { SaveData } from '../persistence/Storage';
 
 export interface SessionOptions {
   /** World seed. Same seed => same road. Omit for random. */
   seed?: number;
+  mode?: RunMode;
+  biome?: BiomeId;
+  challengeId?: string;
   vehicleId?: string;
   /** Traffic density multiplier (default 1). 0 disables traffic. */
   trafficDensity?: number;
@@ -66,6 +71,13 @@ export interface DebugInfo {
   origin: { x: number; y: number; z: number };
 }
 
+export interface PhotoSettings {
+  angle: number;
+  elevation: number;
+  distance: number;
+  fov: number;
+}
+
 export interface MidnightEngine {
   readonly events: EventBus;
   readonly input: InputManager;
@@ -78,14 +90,22 @@ export interface MidnightEngine {
   pause(): void;
   resume(): void;
   togglePause(): void;
-  /** Return to the attract/menu state (world keeps rendering behind the UI). */
+  /** Return to the showroom menu. */
   toMenu(): void;
   /** Put the player car back on the road at its current position. */
   resetVehicle(): void;
+  finishRun(): void;
+  getRun(): Readonly<RunStatus>;
+  getResult(): Readonly<RunResult> | null;
 
   // ---- vehicles & customization ----
   getVehicles(): readonly VehicleDef[];
   getVehicleId(): string;
+  previewVehicle(id: string): void;
+  orbitShowroom(yaw: number, pitch: number, zoom?: number): void;
+  resetShowroomView(): void;
+  buyVehicle(id: string): boolean;
+  buyUpgrade(part: keyof PerformanceUpgrades): boolean;
   setVehicle(id: string): void;
   getCustomization(vehicleId?: string): CustomizationConfig;
   /** Merge and apply to the rendered car immediately (if it is the current car). Persists. */
@@ -96,6 +116,12 @@ export interface MidnightEngine {
   // ---- presentation ----
   setCameraMode(mode: CameraMode): void;
   setHudVisible(visible: boolean): void;
+  readonly isHudVisible: boolean;
+  openPhoto(): void;
+  closePhoto(): void;
+  updatePhoto(patch: Partial<PhotoSettings>): void;
+  capturePhoto(): Promise<Blob>;
+  onFrame(cb: (dt: number) => void): () => void;
   setRain(raining: boolean | null): void;
 
   // ---- settings & persistence ----
@@ -103,6 +129,9 @@ export interface MidnightEngine {
   updateSettings(patch: Partial<UserSettings>): void;
   setQuality(q: QualityLevel): void;
   getSave(): Readonly<SaveData>;
+  saveBindings(): void;
+  exportSave(): string;
+  importSave(raw: string): void;
 
   // ---- read-only state ----
   getTelemetry(): Telemetry;

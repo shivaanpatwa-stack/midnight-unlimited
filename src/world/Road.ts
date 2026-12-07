@@ -75,10 +75,12 @@ export class Road {
   private heading = 0;
   private x = 0;
   private z = 0;
+  private layout: string;
 
-  constructor(seed: number) {
+  constructor(seed: number, biome: BiomeId | null = null, layout = 'open') {
     this.seed = seed;
-    this.zones = new ZoneSequence(seed);
+    this.zones = new ZoneSequence(seed, biome);
+    this.layout = layout;
     this.pushSample(0);
   }
 
@@ -108,6 +110,7 @@ export class Road {
       const b = this.zones.blendAt(sPrev, this.blend);
       let k = b.curvature * fbm1D(this.seed + 3, sPrev / b.curveScale) * 1.6;
       // Keep the road roughly travelling along +Z so it can never loop back on itself.
+      k *= smoothstep(50, 220, sPrev);
       k -= this.heading * 0.0009;
       if (Math.abs(this.heading) > 1.1) k -= Math.sign(this.heading) * 0.004;
       const h0 = this.heading;
@@ -130,16 +133,16 @@ export class Road {
     const prev = this.chunks.get(c - 1);
     // Tunnels come in runs of 1–3 chunks and never on elevated sections or the first km.
     let tunnel = false;
-    if (!elevated && c > 4) {
+    if (!elevated && c > 4 && this.layout !== 'stunt') {
       if (prev?.tunnel) tunnel = rng.chance(0.45);
       else tunnel = rng.chance(def.tunnelChance);
       // Tunnels need the whole chunk to share a biome (no half-blended sides).
       if (this.zones.biomeAt(c * CHUNK_LENGTH) !== biome || this.zones.biomeAt((c + 1) * CHUNK_LENGTH) !== biome) tunnel = false;
     }
     let ramp: Ramp | null = null;
-    if (!tunnel && c > 2 && rng.chance(def.rampChance)) {
+    if (!tunnel && (this.layout === 'stunt' || (this.layout === 'open' && c > 2 && rng.chance(def.rampChance)))) {
       const s0 = c * CHUNK_LENGTH + rng.range(60, 140);
-      const wide = rng.chance(0.3);
+      const wide = this.layout === 'stunt' || rng.chance(0.3);
       ramp = { s0, length: 24, height: rng.range(1.8, 2.8), dMin: wide ? -LANE_WIDTH * 2 : -LANE_WIDTH, dMax: wide ? LANE_WIDTH * 2 : LANE_WIDTH };
       this.ramps.push(ramp);
     }
@@ -169,6 +172,7 @@ export class Road {
       const minChunk = Math.floor(this.minS / CHUNK_LENGTH) - 1;
       for (const k of this.chunks.keys()) if (k < minChunk) this.chunks.delete(k);
       this.ramps = this.ramps.filter((r) => r.s0 + r.length > this.minS);
+      this.zones.prune(this.minS);
     }
   }
 

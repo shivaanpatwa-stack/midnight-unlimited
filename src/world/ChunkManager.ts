@@ -87,10 +87,7 @@ export class ChunkManager {
   /** Dispose GPU geometry (used when graphics quality changes rebuild the world systems). */
   dispose(): void {
     this.releaseAll();
-    this.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) m.geometry.dispose();
-    });
+    for (const chunk of this.pool) chunk.dispose();
     this.group.removeFromParent();
   }
 

@@ -35,6 +35,7 @@ export class CameraRig {
   lookBack = false;
   /** 0..1 user setting. */
   shakeAmount = 0.7;
+  reducedMotion = false;
   private camYaw = 0;
   private pos = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -116,7 +117,7 @@ export class CameraRig {
       const dist = cine ? 8.2 + clamp(speed / 90, 0, 1) * 2.2 : 5.6 + clamp(speed / 90, 0, 1) * 1.4 - this.nitroBlend * 0.4;
       const targetH = (cine ? 1.55 : 2.15) + (t.airborne ? 0.6 : 0);
       this.height += (targetH - this.height) * damp(3, dt);
-      const swing = cine ? Math.sin(this.time * 0.15) * 1.2 : 0;
+      const swing = cine && !this.reducedMotion ? Math.sin(this.time * 0.15) * 1.2 : 0;
       const desired = this.desired.set(
         t.position.x - this.fwd.x * dist + right.x * (this.driftOffset + swing),
         t.position.y + this.height,
@@ -142,7 +143,7 @@ export class CameraRig {
       cam.up.set(0, 1, 0);
       cam.lookAt(this.look);
       // Gentle roll into drifts / nitro feels dynamic but not nauseating.
-      cam.rotateZ(-this.driftOffset * 0.025 + sx * 0.5);
+      if (!this.reducedMotion) cam.rotateZ(-this.driftOffset * 0.025 + sx * 0.5);
       baseFov = cine ? 54 : 62;
     } else {
       // Cockpit-style cameras are rigid to the car body.
@@ -167,7 +168,7 @@ export class CameraRig {
     }
 
     // Speed-responsive field of view, with a nitro kick.
-    const targetFov = baseFov + clamp(speed / 95, 0, 1) * 12 + this.nitroBlend * 9 + (t.airborne ? 3 : 0);
+    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp(speed / 95, 0, 1) * 12 + this.nitroBlend * 9 + (t.airborne ? 3 : 0);
     this.fov = lerp(this.fov, targetFov, damp(3.5, dt));
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;

@@ -71,6 +71,8 @@ export interface VehicleDef {
   stats: HandlingStats;
   body: BodyShape;
   defaultColor: number;
+  price: number;
+  unlockLevel: number;
   /** Optional bundled GLB, path relative to the site base (e.g. 'models/car.glb'). */
   model?: { url: string; scale: number; rotationY: number; yOffset: number; license: string };
 }
@@ -81,7 +83,7 @@ export const VEHICLES: VehicleDef[] = [
     name: 'Kaze GT-R34X',
     archetype: 'tuner',
     description: 'Twin-turbo Japanese tuner coupe. Balanced, planted, loves long sweepers.',
-    defaultColor: 0x1f4fd8,
+    defaultColor: 0x1f4fd8, price: 0, unlockLevel: 1,
     stats: {
       topSpeed: 82, accel: 15.5, brake: 30, grip: 7.5, driftGrip: 1.7, steerRate: 1.75, steerFalloff: 42, driftSteer: 1.45,
       driftEase: 0.6, nitroCapacity: 5, nitroAccel: 11, nitroTopSpeed: 16, bodyRoll: 0.8, gears: 6, mass: 1500,
@@ -98,7 +100,7 @@ export const VEHICLES: VehicleDef[] = [
     name: 'Hachi S-Touge',
     archetype: 'drift',
     description: 'Featherweight rear-drive hatch. Low power, endless angle, a mountain-pass specialist.',
-    defaultColor: 0xeeeeee,
+    defaultColor: 0xeeeeee, price: 1800, unlockLevel: 1,
     stats: {
       topSpeed: 70, accel: 14, brake: 31, grip: 6.2, driftGrip: 1.15, steerRate: 2.05, steerFalloff: 38, driftSteer: 1.8,
       driftEase: 1, nitroCapacity: 4.5, nitroAccel: 10, nitroTopSpeed: 13, bodyRoll: 1.1, gears: 5, mass: 950,
@@ -115,7 +117,7 @@ export const VEHICLES: VehicleDef[] = [
     name: 'Volante R12',
     archetype: 'supercar',
     description: 'Mid-engine European supercar. Brutal speed and grip; slides are short and sharp.',
-    defaultColor: 0xc8101a,
+    defaultColor: 0xc8101a, price: 8500, unlockLevel: 4,
     stats: {
       topSpeed: 96, accel: 19, brake: 36, grip: 9.5, driftGrip: 2.3, steerRate: 1.6, steerFalloff: 50, driftSteer: 1.25,
       driftEase: 0.4, nitroCapacity: 5.5, nitroAccel: 12, nitroTopSpeed: 18, bodyRoll: 0.55, gears: 7, mass: 1450,
@@ -132,7 +134,7 @@ export const VEHICLES: VehicleDef[] = [
     name: 'Ironclad 69 SS',
     archetype: 'muscle',
     description: 'Big-block American muscle. Huge torque, lazy turn-in, smoky power slides.',
-    defaultColor: 0xf0a020,
+    defaultColor: 0xf0a020, price: 3400, unlockLevel: 2,
     stats: {
       topSpeed: 84, accel: 17.5, brake: 26, grip: 5.8, driftGrip: 1.45, steerRate: 1.5, steerFalloff: 40, driftSteer: 1.4,
       driftEase: 0.8, nitroCapacity: 6, nitroAccel: 12.5, nitroTopSpeed: 15, bodyRoll: 1.3, gears: 4, mass: 1650,
@@ -142,6 +144,66 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.17, noseH: 0.78, hoodH: 0.98, beltH: 1.0, deckH: 1.0, tailH: 0.92, roofH: 1.38,
       windshieldZ: 0.25, roofFrontZ: -0.45, roofRearZ: -1.2, rearGlassZ: -1.7, cabinWidth: 0.8,
       headlights: 'round', taillights: 'split', hoodScoop: true, exhaust: 'dual',
+    },
+  },
+  {
+    id: 'vesper-rs', name: 'Vesper RS', archetype: 'tuner', defaultColor: 0x5d947d, price: 4200, unlockLevel: 2,
+    description: 'Compact rally-bred sedan with quick turn-in and a strong second gear.',
+    stats: {
+      topSpeed: 77, accel: 16.8, brake: 32, grip: 8.3, driftGrip: 1.66, steerRate: 1.99,
+      steerFalloff: 45, driftSteer: 1.36, driftEase: 0.6, nitroCapacity: 4.8, nitroAccel: 11,
+      nitroTopSpeed: 16, bodyRoll: 0.9, gears: 6, mass: 1320,
+    },
+    body: {
+      length: 4.38, width: 1.8, wheelbase: 2.52, axleShift: 0.09, wheelRadius: 0.32, wheelWidth: 0.255, track: 1.54,
+      clearance: 0.17, noseH: 0.67, hoodH: 0.91, beltH: 0.98, deckH: 1.0, tailH: 1.04, roofH: 1.45,
+      windshieldZ: 0.91, roofFrontZ: 0.27, roofRearZ: -0.76, rearGlassZ: -1.39, cabinWidth: 0.89,
+      headlights: 'bar', taillights: 'split', hoodScoop: true, exhaust: 'dual',
+    },
+  },
+  {
+    id: 'meridian-z', name: 'Meridian Z', archetype: 'drift', defaultColor: 0xdc794b, price: 5200, unlockLevel: 3,
+    description: 'A long-hood fastback with a progressive rear axle and room to hold big slides.',
+    stats: {
+      topSpeed: 83, accel: 16.4, brake: 32, grip: 7.2, driftGrip: 1.2, steerRate: 1.85,
+      steerFalloff: 45, driftSteer: 1.75, driftEase: 0.91, nitroCapacity: 5.3, nitroAccel: 11.8,
+      nitroTopSpeed: 16, bodyRoll: 0.78, gears: 6, mass: 1285,
+    },
+    body: {
+      length: 4.66, width: 1.88, wheelbase: 2.55, axleShift: 0.1, wheelRadius: 0.355, wheelWidth: 0.29, track: 1.61,
+      clearance: 0.145, noseH: 0.58, hoodH: 0.82, beltH: 0.89, deckH: 0.92, tailH: 0.86, roofH: 1.22,
+      windshieldZ: 0.38, roofFrontZ: -0.18, roofRearZ: -0.79, rearGlassZ: -2.03, cabinWidth: 0.76,
+      headlights: 'round', taillights: 'bar', exhaust: 'dual',
+    },
+  },
+  {
+    id: 'nocturne-gt', name: 'Nocturne GT', archetype: 'supercar', defaultColor: 0x8d78ad, price: 7000, unlockLevel: 3,
+    description: 'A wingless grand tourer with high-speed stability and a deep boost reserve.',
+    stats: {
+      topSpeed: 92, accel: 17.9, brake: 34, grip: 8.5, driftGrip: 2.04, steerRate: 1.66,
+      steerFalloff: 54, driftSteer: 1.4, driftEase: 0.54, nitroCapacity: 6.9, nitroAccel: 10.7,
+      nitroTopSpeed: 18, bodyRoll: 0.63, gears: 7, mass: 1620,
+    },
+    body: {
+      length: 4.91, width: 1.98, wheelbase: 2.86, axleShift: -0.02, wheelRadius: 0.37, wheelWidth: 0.31, track: 1.7,
+      clearance: 0.14, noseH: 0.65, hoodH: 0.88, beltH: 0.89, deckH: 0.91, tailH: 0.93, roofH: 1.25,
+      windshieldZ: 0.5, roofFrontZ: -0.08, roofRearZ: -0.88, rearGlassZ: -1.75, cabinWidth: 0.8,
+      headlights: 'slim', taillights: 'split', exhaust: 'center',
+    },
+  },
+  {
+    id: 'ion-r9', name: 'Ion R9', archetype: 'supercar', defaultColor: 0x59b4c4, price: 11500, unlockLevel: 5,
+    description: 'A low prototype with a short cabin, tight gearing and the quickest launch in the lineup.',
+    stats: {
+      topSpeed: 101, accel: 21.5, brake: 38, grip: 10.1, driftGrip: 2.55, steerRate: 1.73,
+      steerFalloff: 51, driftSteer: 1.2, driftEase: 0.37, nitroCapacity: 4.7, nitroAccel: 13.2,
+      nitroTopSpeed: 21, bodyRoll: 0.46, gears: 8, mass: 1280,
+    },
+    body: {
+      length: 4.78, width: 2.07, wheelbase: 2.91, axleShift: -0.04, wheelRadius: 0.37, wheelWidth: 0.34, track: 1.77,
+      clearance: 0.11, noseH: 0.44, hoodH: 0.61, beltH: 0.8, deckH: 0.92, tailH: 0.88, roofH: 1.09,
+      windshieldZ: 0.99, roofFrontZ: 0.28, roofRearZ: -0.35, rearGlassZ: -1.4, cabinWidth: 0.69,
+      headlights: 'bar', taillights: 'bar', exhaust: 'center',
     },
   },
 ];

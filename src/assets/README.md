@@ -1,17 +1,11 @@
-# Assets and licences
+# Assets and licenses
 
-Phase 1 ships **no third-party assets**. Everything you see and hear is generated in code:
+MIDNIGHT // UNLIMITED uses original geometry, textures and synthesized audio. The browser loads no third-party models, recorded sounds, fonts or image files during play.
 
-| What | Where | Licence |
-|---|---|---|
-| Road, neon, sign, skyline, mountain, glow textures | `src/world/Textures.ts` (canvas) | Original, project-owned |
-| Buildings, neon signs, sky | GLSL in `src/world/Materials.ts`, `src/world/Sky.ts` | Original, project-owned |
-| Cars and traffic | `src/vehicles/VehicleBuilder.ts` (procedural geometry) | Original, project-owned |
-| Audio | `src/audio/AudioEngine.ts` (Web Audio synthesis) | Original, project-owned |
+| Asset | Source | License |
+| --- | --- | --- |
+| Fictional cars, wheels, garage fixtures, liveries and decals | `src/vehicles/VehicleBuilder.ts` and `src/game/GarageStage.ts` | Original project assets |
+| Asphalt, signs, skyline, mountain bands, glow and reflections | `src/world/Textures.ts`, `src/world/Materials.ts` and `src/world/Sky.ts` | Original project assets |
+| Engine, tire, wind, rain, nitro and impact audio | `src/audio/AudioEngine.ts` | Original Web Audio synthesis |
 
-## Adding GLB/GLTF car models
-1. Only use models with a licence that allows redistribution in a web game (e.g. CC0, CC-BY with credit).
-2. Put the file in `public/models/` (body only, no wheels — the procedural wheels/lights stay).
-3. Add `model: { url: 'models/name.glb', scale, rotationY, yOffset, license: '...' }` to the `VehicleDef`.
-4. Add a row to this table with source URL, author and licence.
-If loading fails, the procedural body is used automatically.
+If a future vehicle uses a redistributed GLB/GLTF, bundle the body model in `public/models/`, add its source, author and license here, and set the matching `VehicleDef.model` entry. The model loader retains the procedural fallback if the asset fails to load.

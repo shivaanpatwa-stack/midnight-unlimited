@@ -1,7 +1,4 @@
-/**
- * Entry point: boots physics (WASM), creates the engine and the temporary
- * Phase 1 UI, then drops into the attract-mode menu.
- */
+/** Boot physics before mounting the game and its dashboard. */
 import './style.css';
 import { initPhysics } from './physics/PhysicsWorld';
 import { Game } from './game/Game';

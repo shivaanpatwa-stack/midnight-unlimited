@@ -53,7 +53,7 @@ export class Sky {
       uniforms: {
         uTop: { value: new THREE.Color(0x02030a) },
         uHorizon: { value: new THREE.Color(0x1a1238) },
-        uGlow: { value: new THREE.Color(0x6a2a7a) },
+        uGlow: { value: new THREE.Color(0x4c3b62) },
         uGlowAmt: { value: 0.5 },
       },
     });
@@ -92,7 +92,7 @@ export class Sky {
     this.moon = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.85, 0.9, 1.0).multiplyScalar(1.6), fog: false, depthWrite: false, transparent: true }),
     );
-    this.moon.scale.setScalar(160);
+    this.moon.scale.setScalar(110);
     this.moon.position.set(-500, 700, 900);
     this.moon.renderOrder = -8;
     this.group.add(this.moon);
@@ -104,13 +104,13 @@ export class Sky {
       return g;
     };
     this.mountainMat = new THREE.MeshBasicMaterial({ map: mountainTexture(), transparent: true, side: THREE.BackSide, fog: false, depthWrite: false });
-    this.mountainMat.map!.repeat.set(3, 1);
+    this.mountainMat.map!.repeat.set(2, 1);
     this.mountains = new THREE.Mesh(band(1300, 340, -60), this.mountainMat);
     this.mountains.renderOrder = -7;
     this.mountains.frustumCulled = false;
     this.group.add(this.mountains);
     this.skylineMat = new THREE.MeshBasicMaterial({ map: skylineTexture(), transparent: true, side: THREE.BackSide, fog: false, depthWrite: false });
-    this.skylineMat.map!.repeat.set(4, 1);
+    this.skylineMat.map!.repeat.set(3, 1);
     this.skyline = new THREE.Mesh(band(1200, 200, -30), this.skylineMat);
     this.skyline.renderOrder = -6;
     this.skyline.frustumCulled = false;
@@ -136,7 +136,7 @@ export class Sky {
     this.skyline.visible = this.skylineMat.opacity > 0.02;
     this.mountains.visible = this.mountainMat.opacity > 0.02;
     (this.skyMat.uniforms.uHorizon.value as THREE.Color).copy(fogColor).multiplyScalar(1.6);
-    this.skyMat.uniforms.uGlowAmt.value = 0.25 + this.skylineMat.opacity * 0.5;
+    this.skyMat.uniforms.uGlowAmt.value = 0.16 + this.skylineMat.opacity * 0.39;
     const sm = this.stars.material as THREE.PointsMaterial;
     sm.opacity = 0.9 * (1 - rain * 0.85);
     (this.moon.material as THREE.SpriteMaterial).opacity = 1 - rain * 0.8;

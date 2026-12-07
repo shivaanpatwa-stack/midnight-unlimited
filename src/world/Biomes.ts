@@ -54,9 +54,9 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
   },
   city: {
     id: 'city', name: 'Neon District', curvature: 0.006, curveScale: 300, hillAmp: 3, hillScale: 500,
-    elevation: 0, sideLeft: 0, sideRight: 0, water: 'none', fogColor: 0x170c2a, fogDensity: 0.0028, ambient: 1.2,
+    elevation: 0, sideLeft: 0, sideRight: 0, water: 'none', fogColor: 0x15182c, fogDensity: 0.0028, ambient: 1.2,
     tunnelChance: 0.12, rampChance: 0.15, buildings: 1, buildingHeight: [18, 90], trees: 0,
-    streetlightSpacing: 32, neon: 1, skyline: 1, mountains: 0, signs: 0.6, groundColor: 0x14121a, lightColor: 0xfff0e0,
+    streetlightSpacing: 32, neon: 0.66, skyline: 1, mountains: 0, signs: 0.6, groundColor: 0x14121a, lightColor: 0xfff0e0,
   },
   industrial: {
     id: 'industrial', name: 'Bayside Industrial', curvature: 0.005, curveScale: 360, hillAmp: 2, hillScale: 500,
@@ -66,7 +66,7 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
   },
   expressway: {
     id: 'expressway', name: 'Shuto Expressway', curvature: 0.0075, curveScale: 280, hillAmp: 4, hillScale: 500,
-    elevation: 14, sideLeft: 0, sideRight: 0, water: 'none', fogColor: 0x120e2a, fogDensity: 0.0022, ambient: 1.1,
+    elevation: 14, sideLeft: 0, sideRight: 0, water: 'none', fogColor: 0x101728, fogDensity: 0.0022, ambient: 1.1,
     tunnelChance: 0, rampChance: 0.3, buildings: 0.85, buildingHeight: [20, 70], trees: 0,
     streetlightSpacing: 36, neon: 0.6, skyline: 1, mountains: 0.1, signs: 0.55, groundColor: 0x121018, lightColor: 0xfff4e6,
   },
@@ -126,18 +126,19 @@ export const TRANSITION = 220; // m
 export class ZoneSequence {
   zones: Zone[] = [];
   private seed: number;
+  private zoneOffset = 0;
 
-  constructor(seed: number) {
+  constructor(seed: number, fixed: BiomeId | null = null) {
     this.seed = seed;
     const rng = new Rng(seed ^ 0x5151);
     // Always start on a forgiving highway.
-    this.zones.push({ biome: 'highway', start: -1e6, end: 1000 + rng.int(0, 3) * 200 });
+    this.zones.push({ biome: fixed ?? 'highway', start: -Infinity, end: fixed ? Infinity : 1000 + rng.int(0, 3) * 200 });
   }
 
   private extendTo(s: number): void {
     while (this.zones[this.zones.length - 1].end < s + TRANSITION) {
       const last = this.zones[this.zones.length - 1];
-      const rng = new Rng(this.seed * 31 + this.zones.length * 977);
+      const rng = new Rng(this.seed * 31 + (this.zoneOffset + this.zones.length) * 977);
       const options = NEXT[last.biome];
       // Avoid immediately returning to the biome before the last one.
       const prev = this.zones.length > 1 ? this.zones[this.zones.length - 2].biome : null;
@@ -146,6 +147,13 @@ export class ZoneSequence {
       const length = 200 * rng.int(5, 9);
       this.zones.push({ biome, start: last.end, end: last.end + length });
     }
+  }
+
+  prune(s: number): void {
+    if (this.zones.length < 8) return;
+    const drop = Math.max(0, this.zoneIndexAt(s) - 2);
+    this.zones.splice(0, drop);
+    this.zoneOffset += drop;
   }
 
   zoneIndexAt(s: number): number {

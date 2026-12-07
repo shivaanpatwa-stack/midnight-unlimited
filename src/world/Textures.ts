@@ -27,12 +27,12 @@ export function roadTexture(maxAniso: number): THREE.Texture {
   return cached('road', () => {
     const W = 512, H = 1024;
     const [c, g] = canvas(W, H);
-    g.fillStyle = '#1b1c21';
+    g.fillStyle = '#2b2c33';
     g.fillRect(0, 0, W, H);
     const rng = new Rng(42);
     // Grain
     for (let i = 0; i < 26000; i++) {
-      const v = 18 + rng.next() * 30;
+      const v = 31 + rng.next() * 30;
       g.fillStyle = `rgb(${v},${v},${v + 4})`;
       g.fillRect(rng.next() * W, rng.next() * H, 1.5, 1.5);
     }
@@ -65,9 +65,13 @@ export function roadTexture(maxAniso: number): THREE.Texture {
       g.stroke();
     }
     // Edge lines (solid white) and lane dashes (6 m on / 6 m off => 256 px each)
-    g.fillStyle = '#d8d6cc';
+    g.fillStyle = '#e5e1d4';
     g.fillRect(shoulder - 10, 0, 7, H);
     g.fillRect(W - shoulder + 3, 0, 7, H);
+    g.fillStyle = '#bf8c50';
+    g.fillRect(shoulder - 22, 0, 2, H);
+    g.fillRect(W - shoulder + 20, 0, 2, H);
+    g.fillStyle = '#e5e1d4';
     for (let l = 1; l < 4; l++) {
       const x = shoulder + laneW * l - 3;
       for (let y = 0; y < H; y += 512) g.fillRect(x, y + 40, 6, 256);
@@ -227,9 +231,20 @@ export function skylineTexture(): THREE.Texture {
     let x = 0;
     while (x < W) {
       const w = 20 + rng.next() * 60;
-      const h = 30 + rng.next() * rng.next() * 210;
+      const h = 24 + rng.next() * rng.next() * 179;
       g.fillStyle = `rgb(${8 + rng.next() * 8},${8 + rng.next() * 6},${18 + rng.next() * 14})`;
       g.fillRect(x, H - h, w, h);
+      const crown = rng.range(3, 21);
+      if (h > 82) {
+        g.fillRect(x + w * 0.14, H - h - crown, w * 0.72, crown);
+        g.fillRect(x + w * 0.30, H - h - crown * 1.56, w * 0.42, crown);
+        if (rng.chance(0.3)) {
+          g.fillStyle = '#455267';
+          g.fillRect(x + w * 0.5, H - h - crown * 2.3, 1, crown);
+        }
+      }
+      g.fillStyle = 'rgba(76,95,126,0.19)';
+      g.fillRect(x + w * 0.82, H - h, w * 0.18, h);
       for (let wy = H - h + 6; wy < H - 4; wy += 6)
         for (let wx = x + 3; wx < x + w - 3; wx += 5)
           if (rng.chance(0.18)) {
@@ -258,7 +273,7 @@ export function mountainTexture(): THREE.Texture {
     const pts: number[] = [];
     for (let i = 0; i <= 64; i++) pts.push(60 + rng.next() * 150);
     pts[64] = pts[0];
-    for (const [layer, col] of [[0, '#0d1028'], [1, '#080a1a']] as const) {
+    for (const [layer, col] of [[0, '#282f49'], [1, '#171e32'], [2, '#101622']] as const) {
       g.fillStyle = col;
       g.beginPath();
       g.moveTo(0, H);
@@ -267,7 +282,7 @@ export function mountainTexture(): THREE.Texture {
         const i = Math.floor(f);
         const t = f - i;
         const a = pts[i % 64], b = pts[(i + 1) % 64];
-        const y = H - (a + (b - a) * (t * t * (3 - 2 * t))) * (layer ? 0.7 : 1) - Math.sin(x * 0.05 + layer) * 6;
+        const y = H - (a + (b - a) * t) * (1 - layer * 0.21) - Math.sin(x * 0.05 + layer * 1.8) * 8 - Math.sin(x * 0.18) * 2;
         g.lineTo(x, y);
       }
       g.lineTo(W, H);

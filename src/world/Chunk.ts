@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng, clamp } from '../core/rng';
 import { BIOMES } from './Biomes';
-import { BARRIER, CHUNK_SAMPLES, LANE_WIDTH, ROAD_HALF, Road, STEP, type ChunkInfo, type RoadSample } from './Road';
+import { BARRIER, CHUNK_LENGTH, CHUNK_SAMPLES, LANE_WIDTH, ROAD_HALF, Road, STEP, type ChunkInfo, type RoadSample } from './Road';
 import type { WorldMaterials } from './Materials';
 
 const ROWS = CHUNK_SAMPLES + 1;
@@ -92,6 +92,41 @@ function colorize(g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry
   return g;
 }
 
+function buildCedar(): THREE.BufferGeometry {
+  const trunk = new THREE.CylinderGeometry(0.09, 0.23, 5.7, 5).translate(0, 2.85, 0);
+  const parts = [colorize(trunk, new THREE.Color(0x342c28))];
+  const rng = new Rng(8947);
+  const shades = [0x273b33, 0x30493e, 0x334c41, 0x385348, 0x415b50];
+
+  for (let tier = 0; tier < shades.length; tier++) {
+    const radius = 1.92 - tier * 0.29;
+    const height = 3.2 - tier * 0.17;
+    const crown = new THREE.ConeGeometry(radius, height, 9, 2, true)
+      .rotateY(tier * 0.59)
+      .translate(Math.sin(tier * 1.4) * 0.16, 2.96 + tier * 1.18, -tier * 0.035);
+    const pos = crown.attributes.position;
+    const localShade = new THREE.Color(shades[tier]);
+    const color = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const angle = Math.atan2(z, x);
+      const branch = Math.sin(4 * angle + tier * 0.48);
+      const tip = y > 2.96 + tier * 1.18 + height * 0.28;
+      const scale = tip ? 1 : 0.94 + branch * 0.17;
+      pos.setXYZ(i, x * scale, y + (tip ? 0 : branch * 0.19), z * scale);
+      const brightness = 0.83 + 0.14 * branch + rng.next() * 0.05;
+      color.set([localShade.r * brightness, localShade.g * brightness, localShade.b * brightness], i * 3);
+    }
+    crown.computeVertexNormals();
+    crown.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    parts.push(crown);
+  }
+
+  const cedar = mergeGeometries(parts)!;
+  for (const part of parts) part.dispose();
+  return cedar;
+}
+
 function buildShared() {
   // Street light: pole at origin, arm toward -X (the road side), head at the tip.
   const post = new THREE.CylinderGeometry(0.12, 0.18, 10, 6).translate(0, 5, 0);
@@ -102,11 +137,7 @@ function buildShared() {
   // Building: unit box with base at y=0.
   const building = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const neon = new THREE.PlaneGeometry(1, 1);
-  // Tree: two stacked cones and a trunk, vertex coloured.
-  const trunk = colorize(new THREE.CylinderGeometry(0.15, 0.25, 2, 5).translate(0, 1, 0), new THREE.Color(0x1a120c));
-  const c1 = colorize(new THREE.ConeGeometry(2.2, 5, 7).translate(0, 4, 0), new THREE.Color(0x0c1a10));
-  const c2 = colorize(new THREE.ConeGeometry(1.6, 4, 7).translate(0, 6.6, 0), new THREE.Color(0x10221a));
-  const tree = mergeGeometries([trunk, c1, c2])!;
+  const tree = buildCedar();
   const pillar = new THREE.BoxGeometry(2.4, 1, 5).translate(0, 0.5, 0);
   const tank = mergeGeometries([
     new THREE.CylinderGeometry(1, 1, 1, 16).translate(0, 0.5, 0),
@@ -124,7 +155,7 @@ function buildShared() {
     const y0 = prof(t0), y1 = prof(t1);
     const c = i % 2 === 0 ? yellow : dark;
     // top
-    rp.push(-0.5, y0, t0, 0.5, y0, t0, -0.5, y1, t1, 0.5, y0, t0, 0.5, y1, t1, -0.5, y1, t1);
+    rp.push(-0.5, y0, t0, -0.5, y1, t1, 0.5, y0, t0, 0.5, y0, t0, -0.5, y1, t1, 0.5, y1, t1);
     for (let k = 0; k < 6; k++) rc.push(c.r, c.g, c.b);
     // sides
     for (const x of [-0.5, 0.5]) {
@@ -187,8 +218,8 @@ export class Chunk {
   private barriers = new Ribbon(14, { colors: true, breaks: [6] });
   private terrainL = new Ribbon(5, { colors: true });
   private terrainR = new Ribbon(5, { colors: true });
-  private tunnel = new Ribbon(8, { colors: true });
-  private tunnelLights = new Ribbon(4, { breaks: [1] });
+  private tunnel = new Ribbon(8, { colors: true, uvs: true });
+  private tunnelLights = new Ribbon(4, { breaks: [1], uvs: true });
 
   private meshes: {
     road: THREE.Mesh; base: THREE.Mesh; barriers: THREE.Mesh; terrainL: THREE.Mesh; terrainR: THREE.Mesh;
@@ -273,10 +304,7 @@ export class Chunk {
 
   /** Far chunks drop small details. */
   setDetail(near: boolean): void {
-    this.inst.trees.visible = near;
-    this.inst.pools.visible = near;
-    this.inst.poles.visible = near;
-    this.inst.tanks.visible = near;
+    for (const mesh of [this.inst.trees, this.inst.pools, this.inst.poles, this.inst.tanks]) mesh.visible = near && mesh.count > 0;
   }
 
   build(index: number, road: Road, origin: THREE.Vector3, density: number): void {
@@ -295,8 +323,8 @@ export class Chunk {
     const groundFar = _c2.set(def.groundColor).multiplyScalar(0.55);
     const barrierCol = new THREE.Color(0x55565c);
     const reflector = new THREE.Color(0xd09040).multiplyScalar(1.6);
-    const tunnelWall = new THREE.Color(0x8a8070);
-    const tunnelCeil = new THREE.Color(0x222428);
+    const tunnelWall = new THREE.Color(0x958d80);
+    const tunnelCeil = new THREE.Color(0x40434a);
     const elevatedChunk = info.elevated;
 
     for (let r = 0; r < ROWS; r++) {
@@ -354,11 +382,13 @@ export class Chunk {
         for (let c = 0; c < 8; c++) {
           at(tp[c][0], py + tp[c][1], this.tunnel, c);
           this.tunnel.color(r, c, c >= 2 && c <= 5 ? tunnelCeil : tunnelWall);
+          this.tunnel.setUv(r, c, c / 7, ((index * CHUNK_LENGTH) % 14000 + r * STEP) / 14);
         }
         at(-3.4, py + 7.18, this.tunnelLights, 0);
         at(-2.9, py + 7.2, this.tunnelLights, 1);
         at(2.9, py + 7.2, this.tunnelLights, 2);
         at(3.4, py + 7.18, this.tunnelLights, 3);
+        for (let i = 0; i < 4; i++) this.tunnelLights.setUv(r, i, i % 2, ((index * CHUNK_LENGTH) % 14000 + r * STEP) / 14);
       }
     }
     this.road.commit();
@@ -469,9 +499,14 @@ export class Chunk {
           const [h0, h1] = def.buildingHeight;
           let h = h0 + (h1 - h0) * rng.next() * rng.next();
           if (smp.elevation > 6) h = Math.max(h, smp.elevation + 8 + rng.range(0, 20));
-          placeProp(I.buildings, nBld, sAbs, side * (BARRIER + dist), 0, 0, w, h, depth, baseY);
-          this.buildingSeed.setX(nBld, rng.next() * 100);
-          nBld++;
+          placeProp(I.buildings, nBld, sAbs, side * (BARRIER + dist), 0, 0, depth, h, w, baseY);
+          const facadeSeed = rng.next() * 100;
+          this.buildingSeed.setX(nBld++, facadeSeed);
+          if (h > 28 && nBld < CAP.buildings && rng.chance(0.74)) {
+            const crown = rng.range(0.11, 0.26) * h;
+            placeProp(I.buildings, nBld, sAbs, side * (BARRIER + dist), 0, 0, depth * 0.63, crown, w * 0.64, baseY + h - 0.1);
+            this.buildingSeed.setX(nBld++, facadeSeed + 0.7);
+          }
           // Neon sign on the face toward the road.
           if (nNeon < CAP.neon && rng.chance(def.neon)) {
             const tall = rng.chance(0.4);
@@ -539,6 +574,16 @@ export class Chunk {
     m.rotation.set(-Math.atan(p.slope), p.heading + yaw, 0, 'YXZ');
     m.scale.set(sx, sy, sz);
     m.updateMatrix();
+  }
+
+  dispose(): void {
+    for (const ribbon of [this.road, this.base, this.barriers, this.terrainL, this.terrainR, this.tunnel, this.tunnelLights]) {
+      ribbon.geometry.dispose();
+    }
+    this.inst.buildings.geometry.dispose();
+    this.inst.neon.geometry.dispose();
+    for (const mesh of Object.values(this.inst)) mesh.dispose();
+    this.group.removeFromParent();
   }
 
   release(): void {

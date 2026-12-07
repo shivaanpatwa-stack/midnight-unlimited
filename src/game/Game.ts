@@ -21,18 +21,22 @@ import { CameraRig, type CameraMode } from '../camera/CameraRig';
 import { Effects } from '../effects/Effects';
 import { AudioEngine } from '../audio/AudioEngine';
 import { Scoring } from './Scoring';
-import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo } from './EngineAPI';
+import { GarageStage } from './GarageStage';
+import { CHALLENGES, careerLevel, upgradePrice } from './Career';
+import { newRun, RUN_LIMITS, RUN_MODES, type RunMode, type RunResult } from './Run';
+import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings } from './EngineAPI';
 import { Road, LANES, CHUNK_LENGTH, type RoadPoint } from '../world/Road';
 import { BIOMES, makeBlend, type BiomeId } from '../world/Biomes';
 import { ChunkManager } from '../world/ChunkManager';
 import { createWorldMaterials, type WorldMaterials } from '../world/Materials';
 import { Sky } from '../world/Sky';
+import { FinishGate } from '../world/FinishGate';
 import { PhysicsWorld, type ContactResult } from '../physics/PhysicsWorld';
 import { VehiclePhysics, type PhysicsEvents } from '../physics/VehiclePhysics';
 import { TrafficManager } from '../traffic/TrafficManager';
 import { VEHICLES, getVehicleDef, type HandlingStats, type VehicleDef } from '../vehicles/VehicleDefs';
 import { VehicleVisual } from '../vehicles/VehicleBuilder';
-import { computeStats, defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
+import { computeStats, defaultCustomization, mergeCustomization, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
 import { attachModelIfAvailable } from '../vehicles/ModelLoader';
 
 const STEP = 1 / 120;
@@ -51,6 +55,17 @@ export class Game implements MidnightEngine {
   readonly origin = new THREE.Vector3();
   readonly audio = new AudioEngine();
   readonly scoring: Scoring;
+  private readonly garage: GarageStage;
+  private readonly photoCamera = new THREE.PerspectiveCamera(42, 1, 0.1, 2200);
+  private readonly photo: PhotoSettings = { angle: 138, elevation: 15, distance: 7, fov: 42 };
+  private readonly cameraTarget = new THREE.Vector3();
+  private run = newRun('endless', null);
+  private result: RunResult | null = null;
+  private bankedDrift = 0;
+  private airtime = 0;
+  private runCredits = 0;
+  private runXp = 0;
+  private accountEnabled = true;
   private _state: GameStateId = 'boot';
 
   // world
@@ -64,6 +79,7 @@ export class Game implements MidnightEngine {
   traffic!: TrafficManager;
   private effects!: Effects;
   private fog: THREE.FogExp2;
+  private readonly finishGate = new FinishGate();
   private hemi: THREE.HemisphereLight;
   private moon: THREE.DirectionalLight;
   private passLight: THREE.PointLight;
@@ -93,6 +109,7 @@ export class Game implements MidnightEngine {
   private lastTime = 0;
   private time = 0;
   private fps = 60;
+  private needsRender = true;
   private biome: BiomeId = 'highway';
   private inTunnel = false;
   private tunnelBlend = 0;
@@ -115,7 +132,7 @@ export class Game implements MidnightEngine {
     const settings = this.storage.data.settings;
     this.preset = GRAPHICS_PRESETS[settings.quality];
     this.renderer = new Renderer(container, settings.quality);
-    this.renderer.adaptive = settings.adaptiveResolution;
+    this.renderer.configure(settings);
     this.input = new InputManager(this.storage.data.bindings, this.storage.data.bindingsVersion);
     // Store the upgraded layout so old untouched defaults never come back.
     if (this.storage.data.bindings && this.storage.data.bindingsVersion !== BINDINGS_VERSION) this.saveBindings();
@@ -123,11 +140,26 @@ export class Game implements MidnightEngine {
     this.rig.shakeAmount = settings.cameraShake;
     this.scene.add(this.rig.camera);
     this.scoring = new Scoring(this.events);
-    this.audio.setVolume(settings.masterVolume);
+    this.events.on('drift:end', ({ score, banked }) => {
+      if (!banked || !this.accountEnabled) return;
+      this.bankedDrift += score;
+      this.storage.data.career.driftPoints += score;
+    });
+    this.events.on('jump:land', ({ airtime, bonus }) => {
+      if (!bonus || !this.accountEnabled) return;
+      this.airtime += airtime;
+      this.storage.data.career.airtime += airtime;
+      this.storage.data.career.jumps++;
+    });
+    this.events.on('nearMiss', () => {
+      if (this.accountEnabled) this.storage.data.career.nearMisses++;
+    });
+    this.applyPresentation(settings);
 
     // Lighting: dim moon + sky fill, the car headlights and one "passing" light.
     this.scene.environment = this.renderer.buildEnvironment();
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.75;
+    this.garage = new GarageStage(this.renderer.buildStudioEnvironment());
     this.fog = new THREE.FogExp2(0x0b0f24, 0.0024);
     this.scene.fog = this.fog;
     this.scene.background = null;
@@ -145,7 +177,7 @@ export class Game implements MidnightEngine {
 
     this.mats = createWorldMaterials(this.renderer.renderer);
     this.sky = new Sky(this.mats.water);
-    this.scene.add(this.sky.group, this.sky.water);
+    this.scene.add(this.sky.group, this.sky.water, this.finishGate.group);
     this.physicsWorld = new PhysicsWorld();
     this.road = new Road(1);
     this.buildWorldSystems();
@@ -156,7 +188,8 @@ export class Game implements MidnightEngine {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibility);
-    const unlock = () => this.audio.unlock();
+    window.addEventListener('pagehide', () => this.saveStats());
+    const unlock = () => { if (this._state === 'playing') this.audio.unlock(); };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
     this.onResize();
@@ -170,12 +203,9 @@ export class Game implements MidnightEngine {
     if (this.builtPreset === this.preset) return;
     if (this.chunks) this.chunks.dispose();
     if (this.traffic) this.traffic.dispose();
-    if (this.effects) {
-      this.effects.group.removeFromParent();
-      this.rig.camera.clear();
-    }
+    this.effects?.dispose();
     const p = this.preset;
-    this.chunks = new ChunkManager(this.road, this.mats, this.origin, p.chunksAhead, p.propDensity, p.shadows);
+    this.chunks = new ChunkManager(this.road, this.mats, this.origin, p.chunksAhead, p.propDensity, true);
     this.scene.add(this.chunks.group);
     this.traffic = new TrafficManager(this.road, this.physicsWorld, p.trafficCount, this.seed);
     this.scene.add(this.traffic.group);
@@ -183,7 +213,7 @@ export class Game implements MidnightEngine {
     this.effects.setViewportHeight(window.innerHeight * this.renderer.pixelRatio);
     this.scene.add(this.effects.group);
     if (this.visual) this.effects.attachCar(this.visual);
-    this.moon.castShadow = p.shadows;
+    this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(p.shadowMapSize, p.shadowMapSize);
     this.moon.shadow.map?.dispose();
     this.moon.shadow.map = null;
@@ -223,7 +253,7 @@ export class Game implements MidnightEngine {
     let v = this.visuals.get(id);
     if (!v) {
       const def = getVehicleDef(id);
-      v = new VehicleVisual(def.body, this.preset.shadows);
+      v = new VehicleVisual(def.body, true);
       v.applyCustomization(this.getCustomization(id));
       this.visuals.set(id, v);
       void attachModelIfAvailable(def, v);
@@ -266,8 +296,10 @@ export class Game implements MidnightEngine {
     if (s === this._state) return;
     const prev = this._state;
     this._state = s;
-    if (s === 'paused') this.audio.suspend();
-    else this.audio.resume();
+    this.needsRender = true;
+    if (s === 'playing') { this.audio.unlock(); this.audio.resume(); }
+    else this.audio.suspend();
+    this.input.cancelCapture();
     this.input.clear();
     this.input.blockBoundKeys = s === 'playing';
     // Drop focus from any menu button so Space/arrows can't "click" it while driving.
@@ -276,24 +308,44 @@ export class Game implements MidnightEngine {
   }
 
   startSession(opts: SessionOptions = {}): void {
-    this.sessionOpts = { ...opts };
-    this.seed = opts.seed ?? ((Date.now() ^ (Math.random() * 1e9)) >>> 0) % 1e8;
-    this.sessionOpts.seed = this.seed;
-    if (opts.vehicleId && opts.vehicleId !== this.vehicleId) {
-      this.vehicleId = getVehicleDef(opts.vehicleId).id;
-      this.storage.data.selectedVehicle = this.vehicleId;
+    this.saveStats();
+    const mode = opts.mode && Object.hasOwn(RUN_MODES, opts.mode)
+      ? opts.mode : 'endless';
+    const challenge = CHALLENGES.find((entry) => entry.id === opts.challengeId && entry.mode === mode);
+    this.run = newRun(mode, challenge?.id ?? null);
+    this.result = null;
+    this.accountEnabled = mode !== 'zen';
+    this.bankedDrift = this.airtime = this.runCredits = this.runXp = 0;
+    this.saveTimer = 0;
+    const fixedSeeds = { drift: 1491, time: 220, sprint: 319, stunt: 770 };
+    this.seed = opts.seed ?? fixedSeeds[mode as keyof typeof fixedSeeds] ?? (Date.now() >>> 0);
+    this.sessionOpts = { ...opts, mode, seed: this.seed, challengeId: challenge?.id };
+    if (opts.vehicleId && this.storage.data.career.owned.includes(opts.vehicleId)) {
+      this.vehicleId = opts.vehicleId;
+      this.storage.data.selectedVehicle = opts.vehicleId;
     }
-    this.beginWorld();
-    this.traffic.densityScale = opts.trafficDensity ?? 1;
-    this.forcedRain = opts.rain ?? null;
+    const routes: Partial<Record<RunMode, BiomeId>> = { drift: 'mountain', time: 'city', sprint: 'expressway', stunt: 'industrial', zen: 'coastal' };
+    const biome = routes[mode] ?? opts.biome;
+    const layout = mode === 'stunt' ? 'stunt' : mode === 'sprint' || mode === 'time' || mode === 'zen' ? 'closed' : 'open';
+    this.beginWorld(biome, layout);
+    this.traffic.densityScale = ['zen', 'sprint', 'stunt', 'time', 'drift'].includes(mode) ? 0 : clamp(opts.trafficDensity ?? 1, 0, 2);
+    if (mode === 'sprint') this.traffic.startRace(this.startS, this.run.goal);
+    this.forcedRain = opts.rain ?? (mode === 'time' || mode === 'sprint' ? false : null);
+    if (this.forcedRain) {
+      this.setRaining(true);
+      this.wetness = 0.82;
+      this.rainIntensity = 0.8;
+    }
+    this.input.clear();
     this.setState('playing');
+    if (this.run.countdown) this.audio.blip(440);
     this.events.emit('session:start', { seed: this.seed, vehicleId: this.vehicleId });
   }
 
-  /** Fresh road + car at the start line. Shared by sessions and the menu attract mode. */
-  private beginWorld(): void {
+  /** Load a fresh road and place the car at the start line. */
+  private beginWorld(biome?: BiomeId, layout?: string): void {
     this.buildWorldSystems();
-    this.road = new Road(this.seed);
+    this.road = new Road(this.seed, biome ?? null, layout);
     this.origin.set(0, 0, 0);
     this.chunks.setRoad(this.road);
     this.traffic.setRoad(this.road);
@@ -306,6 +358,8 @@ export class Game implements MidnightEngine {
     this.raining = false;
     this.rainIntensity = 0;
     this.wetness = 0;
+    this.tunnelBlend = 0;
+    this.stuckTimer = 0;
     this.weatherTimer = 50 + (this.seed % 40);
     this.weatherRng = new Rng(this.seed ^ 0x77);
     this.biome = this.road.zones.biomeAt(this.player.roadS);
@@ -318,7 +372,6 @@ export class Game implements MidnightEngine {
   }
 
   restart(): void {
-    this.saveStats();
     this.startSession({ ...this.sessionOpts, vehicleId: this.vehicleId });
   }
 
@@ -337,11 +390,94 @@ export class Game implements MidnightEngine {
 
   toMenu(): void {
     this.saveStats();
-    this.seed = ((Date.now() ^ (Math.random() * 1e9)) >>> 0) % 1e8;
-    this.beginWorld();
-    this.traffic.densityScale = 1;
-    this.forcedRain = null;
+    this.effects.hideCarEffects();
+    this.garage.show(this.getVisual(this.vehicleId));
     this.setState('menu');
+  }
+
+  getRun() { return this.run; }
+  getResult() { return this.result; }
+
+  finishRun(): void {
+    if (this._state !== 'playing' && this._state !== 'paused') return;
+    this.endRun(false, this.run.remaining === null);
+  }
+
+  private endRun(success: boolean, completed: boolean): void {
+    if (this.result) return;
+    if (this.accountEnabled) this.scoring.flush();
+    if (this.run.mode === 'drift') this.run.progress = this.bankedDrift;
+    this.saveStats();
+    const career = this.storage.data.career;
+    if (this.accountEnabled && this.run.elapsed > 1) career.runs++;
+    if (success && this.run.mode === 'sprint') career.wins++;
+    if (success) {
+      const record = this.run.mode === 'time' || this.run.mode === 'sprint' ? this.run.elapsed : this.run.progress;
+      const last = career.records[this.run.mode];
+      const faster = this.run.mode === 'time' || this.run.mode === 'sprint';
+      if (!last || (faster ? record < last : record > last)) career.records[this.run.mode] = record;
+      const challenge = CHALLENGES.find((entry) => entry.id === this.run.challengeId);
+      let credits = this.run.mode === 'sprint' ? 1050 : 700;
+      if (challenge && !career.challenges.includes(challenge.id)) {
+        career.challenges.push(challenge.id);
+        credits += challenge.reward;
+      }
+      this.grant(credits, 300);
+    }
+    const score = this.scoring.state;
+    this.result = {
+      ...this.run, success: success || (this.run.remaining === null && completed),
+      distance: score.distance, score: score.total, topSpeedKmh: score.topSpeed * 3.6,
+      credits: this.runCredits, xp: this.runXp,
+    };
+    this.storage.save();
+    this.setState('results');
+    this.events.emit('session:finish', this.result);
+  }
+
+  private grant(credits: number, xp: number): void {
+    const career = this.storage.data.career;
+    career.credits += credits;
+    career.earned += credits;
+    career.xp += xp;
+    this.runCredits += credits;
+    this.runXp += xp;
+  }
+
+  previewVehicle(id: string): void {
+    if (this._state !== 'menu' || !VEHICLES.some((car) => car.id === id)) return;
+    this.garage.show(this.getVisual(id));
+  }
+
+  orbitShowroom(yaw: number, pitch: number, zoom = 0): void {
+    this.garage.orbit(yaw, pitch, zoom);
+  }
+
+  resetShowroomView(): void {
+    this.garage.resetView();
+  }
+
+  buyVehicle(id: string): boolean {
+    const car = VEHICLES.find((entry) => entry.id === id);
+    const career = this.storage.data.career;
+    if (!car || career.owned.includes(id) || career.credits < car.price || careerLevel(career.xp) < car.unlockLevel) return false;
+    career.credits -= car.price;
+    career.owned.push(id);
+    this.storage.save();
+    this.events.emit('career:change', {});
+    return true;
+  }
+
+  buyUpgrade(part: keyof PerformanceUpgrades): boolean {
+    const custom = this.getCustomization();
+    const current = custom.performance[part];
+    const price = upgradePrice(current);
+    const career = this.storage.data.career;
+    if (!price || career.credits < price) return false;
+    career.credits -= price;
+    this.storeCustomization({ performance: { ...custom.performance, [part]: current + 1 } }, this.vehicleId);
+    this.events.emit('career:change', {});
+    return true;
   }
 
   resetVehicle(): void {
@@ -373,11 +509,12 @@ export class Game implements MidnightEngine {
 
   setVehicle(id: string): void {
     const def = getVehicleDef(id);
-    if (def.id === this.vehicleId) return;
+    if (def.id === this.vehicleId || !this.storage.data.career.owned.includes(id)) return;
     this.vehicleId = def.id;
     this.storage.data.selectedVehicle = def.id;
     this.storage.save();
     this.createPlayer(def.id);
+    if (this._state === 'menu') this.garage.show(this.visual);
     this.events.emit('vehicle:change', { vehicleId: def.id });
   }
 
@@ -389,12 +526,22 @@ export class Game implements MidnightEngine {
 
   applyCustomization(patch: Partial<CustomizationConfig>, vehicleId = this.vehicleId): CustomizationConfig {
     const def = getVehicleDef(vehicleId);
+    if (!this.storage.data.career.owned.includes(vehicleId)) return this.getCustomization(def.id);
+    // Performance purchases use the same save as the credits deduction.
+    return this.storeCustomization({ ...patch, performance: this.getCustomization(def.id).performance }, def.id);
+  }
+
+  private storeCustomization(patch: Partial<CustomizationConfig>, vehicleId: string): CustomizationConfig {
+    const def = getVehicleDef(vehicleId);
     const next = mergeCustomization(this.getCustomization(def.id), patch);
     this.storage.data.customization[def.id] = next;
     this.storage.save();
     const vis = this.visuals.get(def.id);
     if (vis) vis.applyCustomization(next);
-    if (def.id === this.vehicleId) this.player.stats = computeStats(def, next);
+    if (def.id === this.vehicleId) {
+      this.player.stats = computeStats(def, next);
+      this.player.nitro = Math.min(this.player.nitro, this.player.stats.nitroCapacity);
+    }
     this.events.emit('customization:change', { vehicleId: def.id });
     return next;
   }
@@ -426,38 +573,67 @@ export class Game implements MidnightEngine {
   }
 
   updateSettings(patch: Partial<UserSettings>): void {
-    const s = { ...this.storage.data.settings, ...patch };
-    this.storage.data.settings = s;
+    this.storage.data.settings = { ...this.storage.data.settings, ...patch };
     this.storage.save();
-    if (patch.quality && patch.quality !== this.renderer.quality) this.setQuality(patch.quality);
-    this.renderer.adaptive = s.adaptiveResolution;
-    this.rig.shakeAmount = s.cameraShake;
-    this.audio.setVolume(s.masterVolume);
+    this.applyPresentation(this.storage.data.settings);
+  }
+
+  private applyPresentation(settings: UserSettings): void {
+    this.preset = GRAPHICS_PRESETS[settings.quality];
+    this.needsRender = true;
+    this.renderer.configure(settings);
+    if (this.effects) this.effects.setViewportHeight(window.innerHeight * this.renderer.pixelRatio);
+    this.rig.shakeAmount = settings.reducedMotion ? 0 : settings.cameraShake;
+    this.rig.reducedMotion = settings.reducedMotion;
+    this.audio.setVolume(settings.masterVolume);
+    this.audio.setMix(settings.engineVolume, settings.effectsVolume);
+    document.documentElement.classList.toggle('reduce-motion', settings.reducedMotion);
   }
 
   setQuality(q: QualityLevel): void {
-    this.storage.data.settings.quality = q;
-    this.storage.save();
-    this.renderer.setQuality(q);
-    this.preset = GRAPHICS_PRESETS[q];
-    // Pool sizes (chunks, traffic, particles) are rebuilt in place, keeping the car where it is.
-    const p = this.player;
-    const s = p.roadS, d = p.roadD, v = Math.max(0, p.vF);
-    this.buildWorldSystems();
-    this.visuals.clear(); // shadow flags depend on preset
-    this.player = undefined as unknown as VehiclePhysics;
-    this.createPlayer(this.vehicleId);
-    this.player.placeOnRoad(s, d, v);
-    this.prevPos.copy(this.player.pos);
-    this.prevYaw = this.player.yaw;
-    this.chunks.setRoad(this.road);
-    this.traffic.setRoad(this.road);
-    this.rebase(true);
-    this.chunks.warm(s);
+    this.updateSettings({ quality: q, shadows: GRAPHICS_PRESETS[q].shadows, bloom: GRAPHICS_PRESETS[q].bloom });
   }
 
   getSave(): Readonly<SaveData> {
     return this.storage.data;
+  }
+
+  exportSave(): string { return this.storage.export(); }
+
+  importSave(raw: string): void {
+    if (this._state !== 'menu') throw new Error('Return to the garage before importing a save.');
+    this.storage.import(raw);
+    this.input.loadBindings(this.storage.data.bindings, this.storage.data.bindingsVersion);
+    this.applyPresentation(this.storage.data.settings);
+    for (const [id, visual] of this.visuals) visual.applyCustomization(this.getCustomization(id));
+    this.vehicleId = this.storage.data.selectedVehicle;
+    this.createPlayer(this.vehicleId);
+    this.garage.show(this.visual);
+    this.events.emit('career:change', {});
+  }
+
+  openPhoto(): void {
+    if (this._state !== 'paused') return;
+    this.photo.angle = 138;
+    this.photo.elevation = 15;
+    this.photo.distance = 7;
+    this.photo.fov = 42;
+    this.setState('photo');
+  }
+
+  closePhoto(): void {
+    if (this._state === 'photo') this.setState('paused');
+  }
+
+  updatePhoto(patch: Partial<PhotoSettings>): void {
+    Object.assign(this.photo, patch);
+    this.needsRender = true;
+  }
+
+  capturePhoto(): Promise<Blob> {
+    if (this._state !== 'photo') return Promise.reject(new Error('Open Photo Mode first.'));
+    this.renderFrame(0, 0, 1);
+    return this.renderer.capture();
   }
 
   /** Persist remapped controls. */
@@ -532,12 +708,13 @@ export class Game implements MidnightEngine {
     this.input.poll(dtReal);
     this.handleActions();
 
-    const simulate = this._state === 'playing' || this._state === 'menu';
+    const state = this._state;
+    const simulate = state === 'playing';
     if (simulate) {
       this.time += dtReal;
       this.acc += dtReal;
       let steps = 0;
-      while (this.acc >= STEP && steps < MAX_STEPS) {
+      while (this._state === 'playing' && this.acc >= STEP && steps < MAX_STEPS) {
         this.fixedStep(STEP);
         this.acc -= STEP;
         steps++;
@@ -545,26 +722,33 @@ export class Game implements MidnightEngine {
       if (steps === MAX_STEPS) this.acc = 0; // drop time rather than spiral
     }
     const alpha = simulate ? this.acc / STEP : 1;
-    this.renderFrame(simulate ? dtReal : 0, dtReal, alpha);
+    if (this._state === 'menu' || this._state === 'playing') this.renderer.adapt(dtReal);
+    if (state === 'menu') {
+      const settings = this.storage.data.settings;
+      this.garage.render(this.renderer, dtReal, settings.reducedMotion, settings.reflections);
+    } else if (simulate || this.needsRender) {
+      this.needsRender = false;
+      this.renderFrame(this._state === 'playing' ? dtReal : 0, dtReal, this._state === 'results' ? 1 : alpha);
+    }
     for (const cb of this.frameListeners) cb(dtReal);
-    this.renderer.adapt(dtReal);
     this.input.endFrame();
   };
 
   private handleActions(): void {
     const inp = this.input;
     if (inp.wasPressed('pause')) {
-      if (this._state === 'playing' || this._state === 'paused') this.togglePause();
+      if (this._state === 'photo') this.closePhoto();
+      else if (this._state === 'playing' || this._state === 'paused') this.togglePause();
     }
     if (this._state === 'playing') {
       if (inp.wasPressed('camera')) this.rig.cycle();
-      if (inp.wasPressed('reset')) this.resetVehicle();
-      if (inp.wasPressed('jump') && this.player.jump()) this.audio.whoosh();
+      if (inp.wasPressed('reset') && this.run.countdown <= 0) this.resetVehicle();
+      if (inp.wasPressed('jump') && this.run.countdown <= 0 && this.player.jump()) this.audio.whoosh();
       this.rig.lookBack = inp.isDown('lookBack');
     } else this.rig.lookBack = false;
   }
 
-  /** Simple lane-keeping driver for the menu attract mode and the autopilot test hook. */
+  /** Lane-keeping driver for the autopilot test hook. */
   private autoDrive(out: DriveInput): DriveInput {
     const p = this.player;
     // Pick the lane with the most room ahead every so often.
@@ -591,7 +775,7 @@ export class Game implements MidnightEngine {
     let he = p.yaw - pt.heading;
     he = Math.atan2(Math.sin(he), Math.cos(he));
     out.steer = clamp(-(p.roadD - this.autoTargetD) * 0.14 + he * 2.2 - p.yawRate * 0.15, -1, 1);
-    const cruise = this._state === 'menu' ? 33 : 45;
+    const cruise = this.run.mode === 'sprint' ? 65 : 48;
     out.throttle = p.speed < cruise ? 1 : 0.2;
     out.brake = 0;
     out.handbrake = false;
@@ -601,11 +785,23 @@ export class Game implements MidnightEngine {
 
   private fixedStep(dt: number): void {
     const p = this.player;
-    const playing = this._state === 'playing';
-    const inp = !playing || this.autopilot ? this.autoDrive(this.driveInput) : this.input.getDriveInput(this.driveInput);
+    this.updateWeather(dt);
+    if (this.run.countdown > 0) {
+      const previous = Math.ceil(this.run.countdown);
+      this.run.countdown = this.run.countdown <= dt + 1e-7 ? 0 : this.run.countdown - dt;
+      const next = Math.ceil(this.run.countdown);
+      if (next !== previous) {
+        this.audio.blip(next ? 440 : 880);
+        this.events.emit('countdown:tick', { second: next });
+      }
+      return;
+    }
+    const playing = this.accountEnabled;
+    const inp = this.autopilot ? this.autoDrive(this.driveInput) : this.input.getDriveInput(this.driveInput);
     this.prevPos.copy(p.pos);
     this.prevYaw = p.yaw;
     const wasNitro = p.nitroActive;
+    p.surfaceWetness = this.wetness;
     p.step(dt, inp);
     if (playing && p.nitroActive !== wasNitro) this.events.emit(p.nitroActive ? 'nitro:start' : 'nitro:end', {});
 
@@ -625,9 +821,9 @@ export class Game implements MidnightEngine {
 
     // Collisions vs traffic (Rapier, render space).
     this.ghostTimer = Math.max(0, this.ghostTimer - dt);
-    this.traffic.syncColliders(this.origin);
+    const nearbyTraffic = this.traffic.syncColliders(this.origin, p.roadS);
     this.physicsWorld.setPlayerPose(p.pos.x - this.origin.x, p.pos.y + 0.75 - this.origin.y, p.pos.z - this.origin.z, p.yaw);
-    if (this.ghostTimer <= 0 && this.physicsWorld.queryPlayer(this.contacts) > 0) {
+    if (nearbyTraffic && this.ghostTimer <= 0 && this.physicsWorld.queryPlayer(this.contacts) > 0) {
       const hit = this.traffic.resolveContacts(this.contacts, p, this.origin);
       if (hit) {
         const strength = clamp(hit.impact / 20, 0, 1);
@@ -656,7 +852,23 @@ export class Game implements MidnightEngine {
     const stuck = p.speed < 2.5 && (Math.abs(he) > 1.4 || (this.input.isDown('accelerate') && playing));
     this.stuckTimer = stuck ? this.stuckTimer + dt : 0;
     if (this.stuckTimer > (Math.abs(he) > 1.4 ? 2.5 : 4)) this.resetVehicle();
-    if (!playing && Math.abs(he) > 1.2 && p.speed < 6) this.resetVehicle();
+    this.run.elapsed += dt;
+    if (this.run.remaining !== null) {
+      this.run.remaining = this.run.remaining <= dt + 1e-7 ? 0 : this.run.remaining - dt;
+      const mode = this.run.mode;
+      if (mode === 'drift') this.run.progress = this.bankedDrift;
+      else if (mode === 'stunt') this.run.progress = this.airtime;
+      else this.run.progress = Math.max(0, p.roadS - this.startS);
+      if (mode === 'sprint') this.run.place = this.traffic.getRacePlace(p.roadS);
+      const reached = this.run.progress >= this.run.goal;
+      if ((reached && (mode === 'sprint' || mode === 'time')) || this.run.remaining <= 0) {
+        if (this.run.remaining === 0) this.run.elapsed = RUN_LIMITS[mode as keyof typeof RUN_LIMITS].seconds;
+        if (mode === 'drift') this.scoring.flush();
+        const success = mode === 'drift' ? this.bankedDrift >= this.run.goal : reached && (mode !== 'sprint' || this.run.place === 1);
+        this.endRun(success, true);
+      }
+    } else this.run.progress = Math.max(this.run.progress, p.roadS - this.startS);
+    if (!playing) this.scoring.state.topSpeed = Math.max(this.scoring.state.topSpeed, p.speed);
 
     this.road.prune(p.roadS - 2 * CHUNK_LENGTH - 400);
   }
@@ -679,7 +891,6 @@ export class Game implements MidnightEngine {
     const target = this.raining ? 1 : 0;
     this.rainIntensity += (target - this.rainIntensity) * damp(0.35, dt);
     this.wetness += ((this.raining ? 1 : 0.12) - this.wetness) * damp(this.raining ? 0.15 : 0.04, dt);
-    this.mats.setWetness(this.wetness);
   }
 
   /** Floating origin: keep render coordinates near zero. */
@@ -702,7 +913,9 @@ export class Game implements MidnightEngine {
     const o = this.origin;
     this.rebase();
     this.chunks.update(p.roadS);
-    if (dt > 0) this.updateWeather(dt);
+    const isRace = this.run.mode === 'time' || this.run.mode === 'sprint';
+    this.finishGate.update(this.road, p.roadS, isRace ? this.startS + this.run.goal : null, o);
+    this.mats.setWetness(this.wetness);
     this.mats.setTime(this.time);
 
     // ---- player transform (interpolated) ----
@@ -711,6 +924,7 @@ export class Game implements MidnightEngine {
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.renderYaw = this.prevYaw + dy * alpha;
     const v = this.visual;
+    if (v.root.parent !== this.scene) this.scene.add(v.root);
     v.root.position.set(this.renderPos.x - o.x, this.renderPos.y - o.y, this.renderPos.z - o.z);
     v.root.rotation.set(0, this.renderYaw, 0);
     v.body.rotation.set(p.pitch, 0, p.roll);
@@ -723,9 +937,9 @@ export class Game implements MidnightEngine {
     const braking = (p.brakeInput > 0 && p.vF > 0.5) || (p.handbrake && p.speed > 1) ? 1 : 0;
     this.brakeLight += (braking - this.brakeLight) * damp(18, Math.max(dtReal, 0.001));
     v.setLights(this.brakeLight);
-    v.setUnderglowPulse(this.time);
+    v.setUnderglowPulse(this.rig.reducedMotion ? 0 : this.time);
     // Ghost flicker after reset.
-    v.root.visible = this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
+    v.root.visible = this._state === 'photo' || this.storage.data.settings.reducedMotion || this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
     v.root.updateMatrixWorld(true);
     if (dt > 0) this.effects.updateCar(dt, v, p, o, this.wetness);
 
@@ -742,7 +956,7 @@ export class Game implements MidnightEngine {
     const fogCol = this.fog.color.set(db.fogColor).lerp(this.tmpColor.set(da.fogColor), b.weight);
     fogCol.lerp(this.tmpColor.set(0x1a1a22), this.rainIntensity * 0.35);
     this.fog.density = b.fogDensity * (1 + this.rainIntensity * 0.6) * (1 - this.tunnelBlend * 0.4);
-    this.hemi.intensity = 0.55 * b.ambient * (1 - this.tunnelBlend * 0.6);
+    this.hemi.intensity = 0.58 * b.ambient * (1 - this.tunnelBlend * 0.5);
     this.sky.setTargets(lerp(db.skyline, da.skyline, b.weight), lerp(db.mountains, da.mountains, b.weight));
     this.renderer.renderer.toneMappingExposure = 1.05 + this.tunnelBlend * 0.1;
 
@@ -789,9 +1003,23 @@ export class Game implements MidnightEngine {
       noseH: def.body.noseH,
       roofH: def.body.roofH,
     });
-    this.sky.update(this.rig.camera, Math.max(dtReal, 0.0001), this.fog.color, this.rainIntensity);
-    this.effects.update(dt, o, this.rig.camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time);
-    this.renderer.setBloomStrength(0.5 + (p.nitroActive ? 0.15 : 0) + this.tunnelBlend * 0.05);
+    let camera = this.rig.camera;
+    if (this._state === 'photo') {
+      camera = this.photoCamera;
+      const angle = this.renderYaw + THREE.MathUtils.degToRad(this.photo.angle);
+      const rise = THREE.MathUtils.degToRad(this.photo.elevation);
+      const radius = this.photo.distance;
+      camera.position.set(cr.x + Math.sin(angle) * Math.cos(rise) * radius, cr.y + 0.7 + Math.sin(rise) * radius, cr.z + Math.cos(angle) * Math.cos(rise) * radius);
+      camera.lookAt(this.cameraTarget.set(cr.x, cr.y + 0.73, cr.z));
+      if (camera.fov !== this.photo.fov) {
+        camera.fov = this.photo.fov;
+        camera.updateProjectionMatrix();
+      }
+    }
+    this.scene.environmentIntensity = this.storage.data.settings.reflections ? 0.76 : 0;
+    this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.rainIntensity);
+    this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, this.rig.reducedMotion);
+    this.renderer.setBloomStrength(0.35 + (p.nitroActive ? 0.09 : 0) + this.tunnelBlend * 0.035);
 
     // ---- audio ----
     this.audio.update({
@@ -800,10 +1028,10 @@ export class Game implements MidnightEngine {
       speed: p.speed,
       slip: p.onGround ? clamp((Math.abs(p.slip) - 0.08) * 2.5, 0, 1) * clamp(p.speed / 15, 0, 1) : 0,
       nitro: p.nitroActive,
-      airborne: !p.onGround,
+      airborne: !p.onGround, rain: this.rainIntensity, tunnel: this.tunnelBlend,
     });
 
-    this.renderer.render(this.scene, this.rig.camera);
+    this.renderer.render(this.scene, camera);
 
     this.saveTimer += dtReal;
     if (this.saveTimer > 10 && this._state === 'playing') {
@@ -813,7 +1041,7 @@ export class Game implements MidnightEngine {
   }
 
   private saveStats(): void {
-    if (this._state !== 'playing' && this._state !== 'paused') return;
+    if (!this.accountEnabled || (this._state !== 'playing' && this._state !== 'paused' && this._state !== 'photo')) return;
     const st = this.scoring.state;
     const s = this.storage.data.stats;
     s.bestDistance = Math.max(s.bestDistance, st.distance);
@@ -822,6 +1050,9 @@ export class Game implements MidnightEngine {
     s.bestTopSpeedKmh = Math.max(s.bestTopSpeedKmh, st.topSpeed * 3.6);
     s.totalDistance += Math.max(0, st.distance - this.savedDistance);
     this.savedDistance = st.distance;
+    const credits = Math.floor(st.distance / 35 + st.total / 26);
+    const xp = Math.floor(st.distance / 20 + st.total / 42);
+    this.grant(Math.max(0, credits - this.runCredits), Math.max(0, xp - this.runXp));
     this.storage.save();
   }
   private savedDistance = 0;
@@ -829,8 +1060,13 @@ export class Game implements MidnightEngine {
   // ======================================================== browser events
 
   private onResize = (): void => {
+    this.needsRender = true;
     this.renderer.resize();
-    this.rig.setAspect(window.innerWidth / window.innerHeight);
+    const aspect = window.innerWidth / window.innerHeight;
+    this.rig.setAspect(aspect);
+    this.photoCamera.aspect = aspect;
+    this.photoCamera.updateProjectionMatrix();
+    this.garage.resize(aspect);
     this.effects.setViewportHeight(window.innerHeight * this.renderer.pixelRatio);
   };
 
@@ -840,7 +1076,7 @@ export class Game implements MidnightEngine {
   };
 
   private onVisibility = (): void => {
-    if (document.hidden) this.pause();
+    if (document.hidden) { this.pause(); this.saveStats(); }
     // Avoid a huge dt on return.
     this.lastTime = performance.now();
   };

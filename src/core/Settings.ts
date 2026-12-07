@@ -71,14 +71,28 @@ export interface UserSettings {
   cameraShake: number; // 0..1
   masterVolume: number; // 0..1
   showFps: boolean;
+  resolutionScale: number;
+  shadows: boolean;
+  bloom: boolean;
+  reflections: boolean;
+  reducedMotion: boolean;
+  engineVolume: number;
+  effectsVolume: number;
   units: 'kmh' | 'mph';
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  quality: 'high',
+  quality: 'medium',
   adaptiveResolution: true,
   cameraShake: 0.7,
   masterVolume: 0.6,
   showFps: false,
+  resolutionScale: 1,
+  shadows: true,
+  bloom: true,
+  reflections: true,
+  reducedMotion: false,
+  engineVolume: 0.85,
+  effectsVolume: 0.8,
   units: 'kmh',
 };
