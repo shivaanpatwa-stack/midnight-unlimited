@@ -25,7 +25,7 @@ export interface SessionOptions {
   biome?: BiomeId;
   challengeId?: string;
   vehicleId?: string;
-  /** Traffic density multiplier (default 1). 0 disables traffic. */
+  /** Civilian traffic multiplier. Omit to use Settings. 0 disables traffic. */
   trafficDensity?: number;
   /** Force weather: true = rain all session, false = dry, undefined = dynamic. */
   rain?: boolean;

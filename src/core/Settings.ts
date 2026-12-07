@@ -83,7 +83,17 @@ export interface UserSettings {
   handling: HandlingMode;
   /** Chase camera distance multiplier (0.8 = close .. 1.3 = far). */
   cameraDistance: number;
+  trafficDensity: TrafficDensity;
 }
+
+export const TRAFFIC_DENSITIES = {
+  off: { label: 'Off', scale: 0 },
+  low: { label: 'Low', scale: 0.15 },
+  medium: { label: 'Medium', scale: 0.35 },
+  high: { label: 'High', scale: 0.65 },
+  heavy: { label: 'Heavy', scale: 1 },
+} as const;
+export type TrafficDensity = keyof typeof TRAFFIC_DENSITIES;
 
 export type HandlingMode = 'grip' | 'balanced' | 'drift';
 export const HANDLING_MODES: HandlingMode[] = ['grip', 'balanced', 'drift'];
@@ -109,4 +119,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   units: 'kmh',
   handling: 'balanced',
   cameraDistance: 1,
+  trafficDensity: 'medium',
 };

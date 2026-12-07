@@ -60,3 +60,9 @@ The showroom and roads use original procedural assets. Controller mapping was ve
 
 - Tightened Shift drift angles and shortened the recovery blend on all three presets. Balanced’s average peak angle dropped from 29.5° to 24.2° across all eight cars in dry and wet tests. Normal steering matched the previous build.
 - The starting car exceeded the 2,500-point Drift Session target on Grip, Balanced, and Drift in isolated Chrome tests. The build passed.
+
+## Civilian traffic
+
+- Added Off, Low (15%), Medium (35%, default), High (65%), and Heavy (100%) under Settings → Traffic. Custom Run can inherit the saved preference or use a per-run override. Version 1 and 2 saves default to Medium and retain their career data.
+- Civilian spawns are at least 40 m apart across lanes, the left lane is kept open for passing, and cars follow farther apart. Seeded gaps give existing traffic time to clear before an empty stretch. Sprint Race still starts three rivals.
+- On a repeatable highway run, Medium averaged 5.34 civilian cars versus 17.60 before. Heavy reached the original 18-car limit. All four populated presets produced empty stretches, with zero four-lane blocks in the samples. Isolated Chrome verified all five Custom Run overrides, Off during an active drive, save migration and persistence, and a complete Sprint Race. `npm run build` passed.

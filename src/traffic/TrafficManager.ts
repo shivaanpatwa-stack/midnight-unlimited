@@ -60,6 +60,8 @@ interface TrafficVisual {
 const DENSITY: Record<BiomeId, number> = {
   highway: 1, mountain: 0.35, city: 1, industrial: 0.7, expressway: 1, coastal: 0.6, forest: 0.4,
 };
+const FIRST_CIVILIAN_LANE = 1; // Leave the left lane open for passing.
+const SPAWN_SPACING = 40; // Longitudinal distance across all lanes.
 
 export interface NearMissInfo {
   agent: RoadAgent;
@@ -80,16 +82,19 @@ export class TrafficManager {
   readonly agents: RoadAgent[] = [];
   private visuals: TrafficVisual[] = [];
   private rng: Rng;
+  private quietRng: Rng;
   private road: Road;
   private physics: PhysicsWorld;
   private maxCount: number;
   private readonly lanespeed = [31, 27, 23, 19];
   private spawnTimer = 0;
+  private nextQuietAt = 0;
+  private quietEnd: number | null = null;
   private raceFinish = Infinity;
   private contactRng: Rng;
   private readonly rivals = ['meridian-z', 'vesper-rs', 'nocturne-gt'];
   private pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, fx: 0, fz: 1, rx: -1, rz: 0, slope: 0 };
-  densityScale = 1;
+  private densityScale = 0;
   enabled = true;
 
   constructor(road: Road, physics: PhysicsWorld, maxCount: number, seed: number) {
@@ -97,6 +102,7 @@ export class TrafficManager {
     this.physics = physics;
     this.maxCount = maxCount;
     this.rng = new Rng(seed ^ 0xbeef);
+    this.quietRng = new Rng(seed ^ 0x254e);
     this.contactRng = new Rng(seed ^ 0xfa23);
     const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.35, envMapIntensity: 1.2 });
     for (let i = 0; i < maxCount + this.rivals.length; i++) {
@@ -145,9 +151,21 @@ export class TrafficManager {
     this.clear();
     this.road = road;
     this.rng = new Rng(road.seed ^ 0xbeef);
+    this.quietRng = new Rng(road.seed ^ 0x254e);
     this.contactRng = new Rng(road.seed ^ 0xfa23);
     this.spawnTimer = 0;
+    this.nextQuietAt = 0;
+    this.quietEnd = null;
     this.raceFinish = Infinity;
+  }
+
+  setDensityScale(scale: number): void {
+    if (this.densityScale === scale) return;
+    this.densityScale = scale;
+    if (scale > 0) return;
+    for (const a of this.agents) if (a.active && !a.rival) this.deactivate(a);
+    this.spawnTimer = this.nextQuietAt = 0;
+    this.quietEnd = null;
   }
 
   startRace(start: number, distance: number): void {
@@ -205,18 +223,39 @@ export class TrafficManager {
     const a = this.agents.find((x) => !x.rival && !x.active);
     if (!a) return;
     const rng = this.rng;
-    // Mostly ahead, beyond the reaction distance at the player's current speed.
-    const ahead = rng.chance(0.85) || playerSpeed > 25 || playerS < 180;
     const minAhead = Math.max(230, playerSpeed * 4.5);
-    const s = ahead ? playerS + rng.range(minAhead, minAhead + 220) : playerS - rng.range(80, 140);
-    const lane = rng.int(0, 3);
-    const d = LANES[lane];
-    if (!this.laneFree(d, s, 35)) return;
-    if (this.road.rampAhead(s - 30, 90, d)) return;
-    // Fairness: avoid dropping a slow car straight into the player's line close-ish ahead.
-    if (ahead && Math.abs(d - playerD) < LANE_WIDTH && s - playerS < playerSpeed * 5.5 && playerSpeed > 40) return;
-    const laneSpeed = this.lanespeed[lane] * (biome === 'mountain' || biome === 'forest' ? 0.75 : 1);
-    this.activate(a, s, lane, laneSpeed * rng.range(0.85, 1.12), playerS);
+    const maxAhead = Math.max(minAhead + 45, Math.min(760, this.nextQuietAt - playerS));
+    // A wider window has room for Heavy without putting cars side by side.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const ahead = rng.chance(0.85) || playerSpeed > 25 || playerS < 180;
+      const s = ahead ? playerS + rng.range(minAhead, maxAhead) : playerS - rng.range(80, 140);
+      const lane = rng.int(FIRST_CIVILIAN_LANE, LANES.length - 1);
+      const d = LANES[lane];
+      if (!this.spawnSpaceFree(s) || this.road.rampAhead(s - 30, 90, d)) continue;
+      // Keep a slow car out of the player's lane when reaction time would be short.
+      if (ahead && Math.abs(d - playerD) < LANE_WIDTH && s - playerS < playerSpeed * 5.5 && playerSpeed > 40) continue;
+      const laneSpeed = this.lanespeed[lane] * (biome === 'mountain' || biome === 'forest' ? 0.75 : 1);
+      this.activate(a, s, lane, laneSpeed * rng.range(0.85, 1.12), playerS);
+      return;
+    }
+  }
+
+  private spawnSpaceFree(s: number): boolean {
+    for (const a of this.agents) if (a.active && Math.abs(a.s - s) < SPAWN_SPACING) return false;
+    return true;
+  }
+
+  private spawningAllowed(playerS: number, activeCount: number): boolean {
+    if (this.nextQuietAt === 0) this.nextQuietAt = playerS + this.quietRng.range(2400, 3900);
+    if (this.quietEnd !== null) {
+      if (playerS < this.quietEnd) return false;
+      this.quietEnd = null;
+      this.nextQuietAt = playerS + this.quietRng.range(6100, 8500);
+    }
+    if (playerS < this.nextQuietAt) return true;
+    // Let cars leave naturally, then hold a completely empty stretch by distance.
+    if (activeCount === 0) this.quietEnd = playerS + this.quietRng.range(320, 520);
+    return false;
   }
 
   private activate(a: RoadAgent, s: number, lane: number, speed: number, playerS: number): void {
@@ -255,13 +294,15 @@ export class TrafficManager {
   step(dt: number, player: VehiclePhysics, biome: BiomeId): NearMissInfo | null {
     if (!this.enabled) return null;
     const playerS = player.roadS;
-    let activeCount = 0;
-    for (const a of this.agents) if (a.active && !a.rival) activeCount++;
-    const want = Math.round(this.maxCount * DENSITY[biome] * this.densityScale);
-    this.spawnTimer -= dt;
-    if (activeCount < want && this.spawnTimer <= 0) {
-      this.trySpawn(playerS, player.roadD, player.speed, biome);
-      this.spawnTimer = 0.25;
+    if (this.densityScale > 0) {
+      let activeCount = 0;
+      for (const a of this.agents) if (a.active && !a.rival) activeCount++;
+      const want = Math.round(this.maxCount * DENSITY[biome] * this.densityScale);
+      this.spawnTimer -= dt;
+      if (this.spawningAllowed(playerS, activeCount) && activeCount < want && this.spawnTimer <= 0) {
+        this.trySpawn(playerS, player.roadD, player.speed, biome);
+        this.spawnTimer = 0.25;
+      }
     }
     let nearMiss: NearMissInfo | null = null;
     for (const a of this.agents) {
@@ -288,7 +329,7 @@ export class TrafficManager {
         gap = pds;
         leaderSpeed = Math.max(0, player.vF);
       }
-      const safe = a.rival ? 8 + a.speed * 0.42 : 10 + a.speed * 0.6;
+      const safe = a.rival ? 8 + a.speed * 0.42 : 19 + a.speed * 0.8;
       const cruise = a.rival && a.finished ? 18 : a.cruiseSpeed;
       a.targetSpeed = gap < safe ? Math.min(cruise, leaderSpeed * Math.max(0, (gap - 4) / (safe - 4))) : cruise;
       const accel = a.targetSpeed > a.speed ? (a.rival ? 11 : 3) : 8;
@@ -300,15 +341,16 @@ export class TrafficManager {
       a.laneTimer -= dt;
       const ramp = this.road.rampAhead(a.s, 110, a.targetD);
       const blocked = gap < safe * 0.9 && leaderSpeed < a.cruiseSpeed - 3;
+      const firstLane = a.rival ? 0 : FIRST_CIVILIAN_LANE;
       if ((a.laneTimer <= 0 || ramp || blocked) && Math.abs(a.d - a.targetD) < 0.3 && a.knockSpin === 0) {
         a.laneTimer = this.rng.range(5, 14);
         let option = -1;
         for (let dl = -1; dl <= 1; dl += 2) {
           const li = a.laneIndex + dl;
-          if (li < 0 || li > 3) continue;
+          if (li < firstLane || li >= LANES.length) continue;
           const ld = LANES[li];
           if (ramp && ld >= ramp.dMin - 1.2 && ld <= ramp.dMax + 1.2) continue;
-          if (!this.laneFree(ld, a.s, 22, a)) continue;
+          if (!this.laneFree(ld, a.s, a.rival ? 22 : 35, a)) continue;
           const closing = Math.max(0, player.vF - a.speed);
           if (Math.abs(player.roadD - ld) < 2.5 && pds > -18 - closing * 2.5 && pds < 23) continue;
           if (option < 0 || this.rng.chance(0.5)) option = li;
@@ -330,8 +372,8 @@ export class TrafficManager {
         if (Math.abs(a.knockVd) < 0.05 && Math.abs(a.knockSpin) < 0.05 && Math.abs(a.knockYaw) < 0.02) {
           a.knockVd = a.knockSpin = a.knockYaw = 0;
           // Resume in the nearest lane.
-          let best = 0;
-          for (let i = 1; i < 4; i++) if (Math.abs(LANES[i] - a.d) < Math.abs(LANES[best] - a.d)) best = i;
+          let best = firstLane;
+          for (let i = firstLane + 1; i < LANES.length; i++) if (Math.abs(LANES[i] - a.d) < Math.abs(LANES[best] - a.d)) best = i;
           a.laneIndex = best;
           a.targetD = LANES[best];
         }

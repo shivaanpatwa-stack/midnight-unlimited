@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, HANDLING_MODES, type UserSettings } from '../core/Settings';
+import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type UserSettings } from '../core/Settings';
 import { CHALLENGES, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
 import { RUN_MODES, type RunMode } from '../game/Run';
 import { defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
@@ -6,7 +6,7 @@ import { VEHICLES } from '../vehicles/VehicleDefs';
 import { ACTIONS, BINDINGS_VERSION } from '../input/InputManager';
 
 const KEY = 'midnight-unlimited:save';
-const VERSION = 2;
+const VERSION = 3;
 
 export interface SaveData {
   version: number;
@@ -43,7 +43,7 @@ const nonnegative = (value: unknown, fallback = 0) =>
 
 function decode(raw: string): SaveData {
   const save = JSON.parse(raw) as Partial<SaveData> | null;
-  if (!save || (save.version !== 1 && save.version !== VERSION)) throw new Error('Unsupported Midnight save file.');
+  if (!save || (save.version !== 1 && save.version !== 2 && save.version !== VERSION)) throw new Error('Unsupported Midnight save file.');
   const data = defaults();
   const s = save.settings;
   if (s && Object.hasOwn(GRAPHICS_PRESETS, s.quality)) {
@@ -53,6 +53,7 @@ function decode(raw: string): SaveData {
     data.settings.bloom = preset.bloom;
   }
   if (s?.units === 'kmh' || s?.units === 'mph') data.settings.units = s.units;
+  if (s?.trafficDensity && Object.hasOwn(TRAFFIC_DENSITIES, s.trafficDensity)) data.settings.trafficDensity = s.trafficDensity;
   // Added in v1.1 (optional fields, older saves fall back to the defaults).
   if (s && HANDLING_MODES.includes(s.handling)) data.settings.handling = s.handling;
   data.settings.cameraDistance = Math.min(1.3, Math.max(0.8, nonnegative(s?.cameraDistance, 1)));

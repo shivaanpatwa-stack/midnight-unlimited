@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { EventBus, type GameStateId } from '../core/EventBus';
 import { Renderer } from '../core/Renderer';
-import { GRAPHICS_PRESETS, type GraphicsPreset, type QualityLevel, type UserSettings } from '../core/Settings';
+import { GRAPHICS_PRESETS, TRAFFIC_DENSITIES, type GraphicsPreset, type QualityLevel, type UserSettings } from '../core/Settings';
 import { Rng, clamp, damp, lerp } from '../core/rng';
 import { InputManager, BINDINGS_VERSION, type DriveInput } from '../input/InputManager';
 import { Storage, type SaveData } from '../persistence/Storage';
@@ -344,7 +344,7 @@ export class Game implements MidnightEngine {
     const biome = routes[mode] ?? opts.biome;
     const layout = mode === 'stunt' ? 'stunt' : mode === 'sprint' || mode === 'time' || mode === 'zen' ? 'closed' : 'open';
     this.beginWorld(biome, layout);
-    this.traffic.densityScale = ['zen', 'sprint', 'stunt', 'time', 'drift'].includes(mode) ? 0 : clamp(opts.trafficDensity ?? 1, 0, 2);
+    this.applyTrafficDensity();
     if (mode === 'sprint') this.traffic.startRace(this.startS, this.run.goal);
     this.forcedRain = opts.rain ?? (mode === 'time' || mode === 'sprint' ? false : null);
     if (this.forcedRain) {
@@ -616,6 +616,17 @@ export class Game implements MidnightEngine {
     this.storage.data.settings = { ...this.storage.data.settings, ...patch };
     this.storage.save();
     this.applyPresentation(this.storage.data.settings);
+    if (patch.trafficDensity !== undefined) this.applyTrafficDensity();
+  }
+
+  private applyTrafficDensity(): void {
+    if (this.run.mode !== 'endless' && this.run.mode !== 'custom') {
+      this.traffic.setDensityScale(0);
+      return;
+    }
+    const preference = TRAFFIC_DENSITIES[this.storage.data.settings.trafficDensity]?.scale ?? TRAFFIC_DENSITIES.medium.scale;
+    const override = this.sessionOpts.trafficDensity;
+    this.traffic.setDensityScale(override !== undefined && Number.isFinite(override) ? clamp(override, 0, 2) : preference);
   }
 
   private applyPresentation(settings: UserSettings): void {

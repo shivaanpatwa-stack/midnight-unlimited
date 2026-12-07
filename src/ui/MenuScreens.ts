@@ -1,7 +1,7 @@
 import { achievements, careerLevel, CHALLENGES, levelThreshold } from '../game/Career';
 import type { MidnightEngine } from '../game/EngineAPI';
 import { RUN_MODES, type RunMode } from '../game/Run';
-import { GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, type UserSettings } from '../core/Settings';
+import { GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, TRAFFIC_DENSITIES, type TrafficDensity, type UserSettings } from '../core/Settings';
 import { ACTIONS, type Action } from '../input/InputManager';
 import { BIOMES } from '../world/Biomes';
 import { statRatings } from '../vehicles/Customization';
@@ -18,6 +18,8 @@ const KEY_NAMES: Record<string, string> = {
 };
 const keyName = (code: string) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '');
 const classNames = { tuner: 'Tuner', drift: 'Drift', supercar: 'Supercar', muscle: 'Muscle', traffic: 'Traffic' };
+const trafficOptions = Object.entries(TRAFFIC_DENSITIES).map(([key, { label, scale }]): [string, string] =>
+  [key, scale === 0 ? label : `${label} (${Math.round(scale * 100)}%)`]);
 
 export function home(engine: MidnightEngine): string {
   const car = engine.getVehicles().find(({ id }) => id === engine.getVehicleId())!;
@@ -29,7 +31,7 @@ export function home(engine: MidnightEngine): string {
   <div class="home-model"><span class="micro">Active vehicle</span><strong>${car.name}</strong><span>${classNames[car.archetype]} class</span></div>`;
 }
 
-export function modes(mode: RunMode, environment: string, weather: string, traffic: string): string {
+export function modes(mode: RunMode, environment: string, weather: string, traffic: TrafficDensity | '', defaultTraffic: TrafficDensity): string {
   const selected = RUN_MODES[mode];
   const visual = modeVisuals[mode];
   return `<section class="mode-page">
@@ -46,7 +48,7 @@ export function modes(mode: RunMode, environment: string, weather: string, traff
           ${mode === 'custom' ? `<div class="custom-options">
             ${select('Environment', 'environment', environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run')}
             ${select('Weather', 'weather', weather, ['dynamic', 'clear', 'rain'], 'run')}
-            ${select('Traffic', 'traffic', traffic, [['0', 'None'], ['0.5', 'Light'], ['1', 'Normal'], ['1.5', 'Heavy']], 'run')}
+            ${select('Traffic', 'traffic', traffic, [['', `Use settings (${TRAFFIC_DENSITIES[defaultTraffic].label})`], ...trafficOptions], 'run')}
           </div>` : `<p class="mode-objective">${icon('flag')} ${selected.target}</p>`}
           ${button(`Start drive ${icon('drive')}`, 'drive', true)}
         </div>
@@ -125,6 +127,8 @@ export function settings(g: MidnightEngine, inRun: boolean): string {
       ${select('Handling preset', 'handling', s.handling, HANDLING_MODES.map((m) => [m, HANDLING_LABELS[m]]), 'setting')}
       <p class="setting-help" data-handling-help>${handlingHelp(s.handling)}</p>
       <h2>Camera & motion</h2>${slider('cameraDistance', 'Camera distance', 0.8, 1.3, true)}${slider('cameraShake', 'Camera shake')}${switcher('reducedMotion', 'Reduced motion')}
+      <h2>Traffic</h2>${select('Traffic density', 'trafficDensity', s.trafficDensity, trafficOptions, 'setting')}
+      <p class="setting-help">Used for Endless Drive and Custom Runs that follow Settings.</p>
       <h2>Save data</h2>
       ${button('Export save', 'export-save')}
       ${inRun ? '<p>Return to the main menu to import a save.</p>' : `<label class="button file-button">Import save <input type="file" aria-label="Import save" accept=".json,application/json" data-import></label><p>Importing replaces your current save.</p>`}

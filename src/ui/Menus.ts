@@ -2,7 +2,7 @@ import type { MidnightEngine, SessionOptions, ShowroomView } from '../game/Engin
 import { careerLevel, CHALLENGES } from '../game/Career';
 import { RUN_MODES, type RunMode } from '../game/Run';
 import type { Action } from '../input/InputManager';
-import type { QualityLevel, UserSettings } from '../core/Settings';
+import { TRAFFIC_DENSITIES, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
 import type { CustomizationConfig, PerformanceUpgrades, WheelDesign } from '../vehicles/Customization';
 import type { BiomeId } from '../world/Biomes';
 import { GarageStudio, type GarageTab } from './GarageStudio';
@@ -34,7 +34,7 @@ export class Menus {
   private bodyView: 'body' | 'front' = 'body';
   private compare = false;
   private weather = 'dynamic';
-  private traffic = '1';
+  private traffic: TrafficDensity | '' = '';
   private environment = '';
   private pauseSettings = false;
   private photoHidden = false;
@@ -150,7 +150,7 @@ export class Menus {
     let content: string;
     switch (this.tab) {
       case 'Drive': content = home(g); break;
-      case 'Modes': content = modes(this.mode, this.environment, this.weather, this.traffic); break;
+      case 'Modes': content = modes(this.mode, this.environment, this.weather, this.traffic, save.settings.trafficDensity); break;
       case 'Garage': content = this.garage.render(); break;
       case 'Dealership': content = dealership(g, this.dealerIndex, this.compare); break;
       case 'Career': content = careerScreen(g, this.careerTab); break;
@@ -252,7 +252,7 @@ export class Menus {
     const options: SessionOptions = { mode, challengeId };
     if (mode === 'custom') {
       options.biome = this.environment ? this.environment as BiomeId : undefined;
-      options.trafficDensity = Number(this.traffic);
+      options.trafficDensity = this.traffic ? TRAFFIC_DENSITIES[this.traffic].scale : undefined;
       options.rain = this.weather === 'dynamic' ? undefined : this.weather === 'rain';
     }
     this.engine.startSession(options);
@@ -452,7 +452,7 @@ export class Menus {
     const d = input.dataset;
     const g = this.engine;
     if (d.run === 'weather') this.weather = input.value;
-    if (d.run === 'traffic') this.traffic = input.value;
+    if (d.run === 'traffic') this.traffic = input.value as TrafficDensity | '';
     if (d.run === 'environment') this.environment = input.value;
     if (d.garage === 'car') {
       this.garage.stopContinuousEdit();

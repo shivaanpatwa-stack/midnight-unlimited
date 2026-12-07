@@ -140,10 +140,7 @@ body kits (stock, street, widebody), underglow colour/off, headlight colour, win
 performance upgrades (engine, tires, nitro, weight 0–3) → `computeStats()`. Applied live
 to the rendered car and to physics. Persisted per vehicle.
 
-**Traffic**: lane-based agents, per-lane speeds, leader following/braking (brake lights),
-lane changes (random, blocked, ramp avoidance, never into the player), fair spawning
-(beyond reaction distance, not in the player's lane when fast), despawning, biome density,
-knock-back/spin after hits, headlight splashes, near-miss detection.
+**Traffic**: the civilian traffic budget is Off, Low (15%), Medium (35%, default), High (65%), or Heavy (100%) in Settings → Traffic. The percentage scales the original budget for each route and graphics preset. Civilian spawns are staggered by at least 40 m across lanes. Civilians follow farther back and leave the left lane open for passing. Seeded spawn breaks let traffic clear naturally before an empty stretch. Custom Run follows Settings unless the player chooses an override. Sprint Race uses its own three opponents.
 
 **Cameras**: chase (default), cinematic, hood, bumper (C cycles), look-behind/rear view (V)
 in every mode, speed FOV, nitro FOV kick, drift-responsive offset and roll, airborne lift,
@@ -344,7 +341,7 @@ the car for automated screenshots and tests. They are off by default.
 - **Main menu and showroom.** Drive Now starts Endless Drive. Modes opens the complete event selector. The showroom uses the same car model as gameplay, with a graphite studio, directional lighting and camera movement. The garage and dealership support drag, wheel zoom, keyboard orbit, view buttons and reset. The engine skips showroom rendering behind the other menus.
 - **Garage.** Choose from Paint, Wheels, Body, Graphics, Lights and Tuning. Each gets its own framing. Changing the front bumper or spoiler shows the relevant end of the vehicle. Appearance edits are live drafts for each owned car. Undo and Reset operate on the draft, and Equip Look writes the chosen appearance through the existing save system. Drafts last until the page reloads or another save is imported. A run always uses the equipped appearance. Performance upgrades are purchased separately and the price and performance change appear before confirmation.
 - **Dealership.** Browse all eight vehicles, see price, ownership and level requirements, and compare their ratings against the equipped car. Purchase adds a car to the collection. Equip selects it for driving.
-- **Modes and runs.** `RUN_MODES` still defines Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run, Zen Drive and Custom Run. Custom Run passes environment, traffic and weather through `SessionOptions`. The HUD follows the existing simulation and scoring events. Pause, results, and Photo Mode share the menu styling. Photo Mode hides speed streaks and exports the scene as a PNG.
+- **Modes and runs.** `RUN_MODES` still defines Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run, Zen Drive and Custom Run. Custom Run passes environment, weather, and any traffic override through `SessionOptions`. The HUD follows the existing simulation and scoring events. Pause, results, and Photo Mode share the menu styling. Photo Mode hides speed streaks and exports the scene as a PNG.
 - **Settings.** Grip, Balanced and Drift use `HANDLING_MODES` and `HANDLING_LABELS`. Camera distance ranges from 0.8× to 1.3×. The default keys remain Arrows, E, Shift, Space, C, V, R and Esc. Graphics, audio, reduced motion, remapping, and JSON import and export remain available.
 
 ### Code and verification
