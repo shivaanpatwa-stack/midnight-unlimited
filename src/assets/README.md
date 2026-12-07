@@ -4,8 +4,11 @@ MIDNIGHT // UNLIMITED uses original geometry, textures and synthesized audio. Th
 
 | Asset | Source | License |
 | --- | --- | --- |
-| Fictional cars, wheels, garage fixtures, liveries and decals | `src/vehicles/VehicleBuilder.ts` and `src/game/GarageStage.ts` | Original project assets |
+| Fictional cars, wheels, garage fixtures, liveries and decals | `src/vehicles/VehicleBuilder.ts`, `BodyGen.ts`, `CarParts.ts` and `src/game/GarageStage.ts` | Original project assets |
+| Car light, grille, vent, carbon-fibre, plate and contact-shadow textures | `src/vehicles/CarTextures.ts` (canvas-generated) | Original project assets |
 | Asphalt, signs, skyline, mountain bands, glow and reflections | `src/world/Textures.ts`, `src/world/Materials.ts` and `src/world/Sky.ts` | Original project assets |
 | Engine, tire, wind, rain, nitro and impact audio | `src/audio/AudioEngine.ts` | Original Web Audio synthesis |
 
 If a future vehicle uses a redistributed GLB/GLTF, bundle the body model in `public/models/`, add its source, author and license here, and set the matching `VehicleDef.model` entry. The model loader retains the procedural fallback if the asset fails to load.
+
+v1.1 note: no third-party car models were added. Free, legally reusable GLB cars were either low-poly kits or replicas of real brands. None supported the game's customization system, so the cars stay fully procedural.

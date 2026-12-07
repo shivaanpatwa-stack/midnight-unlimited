@@ -79,7 +79,19 @@ export interface UserSettings {
   engineVolume: number;
   effectsVolume: number;
   units: 'kmh' | 'mph';
+  /** Arcade handling preset (see physics/Handling.ts). */
+  handling: HandlingMode;
+  /** Chase camera distance multiplier (0.8 = close .. 1.3 = far). */
+  cameraDistance: number;
 }
+
+export type HandlingMode = 'grip' | 'balanced' | 'drift';
+export const HANDLING_MODES: HandlingMode[] = ['grip', 'balanced', 'drift'];
+export const HANDLING_LABELS: Record<HandlingMode, string> = {
+  grip: 'Grip — stable, easy',
+  balanced: 'Balanced — default',
+  drift: 'Drift — looser slides',
+};
 
 export const DEFAULT_SETTINGS: UserSettings = {
   quality: 'medium',
@@ -95,4 +107,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   engineVolume: 0.85,
   effectsVolume: 0.8,
   units: 'kmh',
+  handling: 'balanced',
+  cameraDistance: 1,
 };

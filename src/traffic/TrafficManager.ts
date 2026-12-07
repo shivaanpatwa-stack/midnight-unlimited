@@ -99,7 +99,6 @@ export class TrafficManager {
     this.rng = new Rng(seed ^ 0xbeef);
     this.contactRng = new Rng(seed ^ 0xfa23);
     const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.35, envMapIntensity: 1.2 });
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6e8 });
     for (let i = 0; i < maxCount + this.rivals.length; i++) {
       const bi = i % TRAFFIC_BODIES.length;
       const racer = i >= maxCount ? getVehicleDef(this.rivals[i - maxCount]) : null;
@@ -109,8 +108,8 @@ export class TrafficManager {
       const body = new THREE.Mesh(geo.body, bodyMat);
       body.castShadow = false;
       g.add(body);
-      g.add(new THREE.Mesh(geo.head, headMat));
-      const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 0.05, 0.04) });
+      g.add(new THREE.Mesh(geo.head, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.36, 1.3), map: geo.headMap, transparent: true, alphaTest: 0.3 })));
+      const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.2, 1.2), map: geo.tailMap, transparent: true, alphaTest: 0.3 });
       g.add(new THREE.Mesh(geo.tail, tailMat));
       const tailGlow = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5 });
       for (const p of geo.tailPos) {
@@ -448,10 +447,10 @@ export class TrafficManager {
       let dy = a.yaw - a.pyaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       g.rotation.set(0, a.pyaw + dy * alpha, 0);
-      const target = a.braking ? 3.5 : 1.2;
+      const target = a.braking ? 3.2 : 1.2;
       const cur = v.tailMat.color.r;
       const nv = cur + (target - cur) * damp(12, dt);
-      v.tailMat.color.setRGB(nv, nv * 0.04, nv * 0.03);
+      v.tailMat.color.setRGB(nv, nv, nv);
       v.tailGlow.opacity = 0.35 + (nv - 1.2) * 0.25;
     }
   }

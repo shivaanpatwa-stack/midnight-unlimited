@@ -138,6 +138,33 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     metalness: 0.13,
     envMapIntensity: 1.2,
   });
+  // Wet asphalt: puddles (low-frequency noise along the road's continuous UVs) turn
+  // mirror-smooth and darker as wetness rises, so lights reflect in patches, not everywhere.
+  const roadWet = { value: 0 };
+  road.onBeforeCompile = (shader) => {
+    shader.uniforms.uWet = roadWet;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadUv = uv;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vRoadUv; uniform float uWet;
+      float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float rNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(rHash(i), rHash(i + vec2(1, 0)), f.x), mix(rHash(i + vec2(0, 1)), rHash(i + vec2(1, 1)), f.x), f.y);
+      }
+      float puddleMask() {
+        vec2 p = vec2(vRoadUv.x * 3.0, vRoadUv.y * 5.0);
+        float n = rNoise(p) * 0.65 + rNoise(p * 2.7 + 7.1) * 0.35;
+        // Puddles gather in the wheel ruts and near the edges.
+        float ruts = 0.12 * (sin(vRoadUv.x * 6.2832 * 4.0) * 0.5 + 0.5);
+        return smoothstep(0.62, 0.8, n + ruts) * uWet;
+      }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float puddle = puddleMask();
+        diffuseColor.rgb *= 1.0 - 0.18 * uWet - 0.3 * puddle;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.05, puddle);`);
+  };
   const barrier = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const terrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.15 });
   const base = new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 1, envMapIntensity: 0.1 });
@@ -211,9 +238,10 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     },
     setWetness(w: number) {
       // Wet asphalt: lower roughness and stronger environment reflection.
-      road.roughness = 0.74 - 0.34 * w;
-      road.envMapIntensity = 0.7 + 1.5 * w;
-      road.color.setScalar(1 - 0.25 * w);
+      road.roughness = 0.74 - 0.3 * w;
+      road.envMapIntensity = 0.7 + 1.8 * w;
+      road.color.setScalar(1 - 0.1 * w);
+      roadWet.value = w;
     },
   };
 }

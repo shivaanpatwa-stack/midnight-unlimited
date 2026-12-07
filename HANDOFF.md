@@ -1,4 +1,4 @@
-# MIDNIGHT // UNLIMITED — Phase 1 Handoff
+# MIDNIGHT // UNLIMITED — Handoff (v1.1)
 
 Phase 1 delivers the engine: an endless, procedurally generated night driving
 world with arcade vehicle physics, traffic, scoring, cameras, effects, audio
@@ -9,6 +9,11 @@ full game layer on top **without rebuilding the core engine**.
 - Type check + production build: `npm run build` → static site in `dist/`
 - Deploy: push to `main`; `.github/workflows/deploy.yml` publishes `dist/` to GitHub Pages
   at `https://<user>.github.io/midnight-unlimited/` (repo Settings → Pages → Source: *GitHub Actions*).
+
+**Current state (v1.1):** the vehicle and gameplay overhaul is committed on branch
+`v1.1-overhaul`. It is **not merged into `main` and not deployed**, because pushing to `main`
+deploys the public site; that needs the owner's approval. The next step is Codex's UI/UX
+overhaul (see §11). Start from `v1.1-overhaul`.
 
 Stack: Three.js 0.187, TypeScript, Vite 8, Rapier 3D (compat/WASM), Web Audio, LocalStorage.
 No backend, no paid APIs, no external asset URLs.
@@ -106,7 +111,7 @@ Y jump, X camera, bumpers look back, Back reset, Start pause.
 ## 3. Implemented features
 
 **Driving** (arrow keys): throttle, brake, reverse, speed-sensitive steering, Shift handbrake drift initiation
-(flick) and power-over drifts, drift angle holding with counter-steer, lift/throttle balance,
+(flick; power-over only in the Drift preset — see §10), drift angle holding with counter-steer, lift/throttle balance,
 nitro (E; tank, regen from drifting and near misses), Space arcade jump, ramps with real airtime and
 in-air yaw control, landing impacts, spring suspension visual, pitch/roll, steering wheels and
 spinning wheels (rear wheelspin in drifts / burnouts), cosmetic gearbox + RPM, barrier
@@ -216,8 +221,11 @@ src/
   input/  InputManager
   game/   Game (loop/state/engine), EngineAPI (contract), Scoring
   camera/ CameraRig
-  physics/ VehiclePhysics (arcade model), PhysicsWorld (Rapier)
-  vehicles/ VehicleDefs, Customization, VehicleBuilder (procedural meshes), ModelLoader (GLB)
+  physics/ VehiclePhysics (arcade model), Handling (Grip/Balanced/Drift presets), PhysicsWorld (Rapier)
+  vehicles/ VehicleDefs, Customization, VehicleBuilder (assembles a car + traffic meshes),
+          BodyGen (lofted body shell + greenhouse), CarParts (wheels, brakes, aero, kits,
+          mirrors, surface-projected decals), CarTextures (light/grille/carbon/plate canvases),
+          ModelLoader (GLB)
   world/  Road, Biomes, Chunk, ChunkManager, Materials (shaders), Textures (canvas), Sky
   traffic/ TrafficManager
   effects/ Particles, Effects
@@ -231,8 +239,8 @@ public/models/                 bundled GLB models go here (currently none)
 ---
 
 ## 6. Known limitations
-- Car bodies are procedural (no GLB cars are bundled — no suitably licensed assets were
-  added). The loader + fallback is implemented and documented.
+- Car bodies are procedural (no GLB cars are bundled — see §10 for why). The loader +
+  fallback is implemented and documented.
 - Vehicle physics is a custom arcade model; Rapier is used only for vehicle-vs-traffic
   contact detection (by design: deterministic, cheap, immune to chunk streaming).
   There is no off-road driving: barriers always bound the road.
@@ -243,9 +251,8 @@ public/models/                 bundled GLB models go here (currently none)
 - Audio is synthesized placeholders; no music.
 - Rapier compat build inlines WASM (≈1.7 MB gzipped) — the largest download.
 - Mobile/touch controls are not implemented.
-- In-browser play testing is still pending (the build environment could not run a local
-  server). Verified so far: type check, production build, and an automated test of the
-  input system (defaults, simultaneous keys, scroll blocking, bindings migration, remapping).
+- In-browser testing is done (Chrome, Apple Silicon). See `DEVELOPMENT_PROGRESS.md`. Handling
+  numbers come from scripted drives; hands-on keyboard playtesting is still recommended.
 - There is no interactive tutorial yet; the title screen shows a controls card and the HUD
   shows a one-line key reminder.
 
@@ -273,3 +280,121 @@ art, audio, fonts or models are bundled.** Libraries: three.js (MIT), Rapier
 (`@dimforge/rapier3d-compat`, Apache-2.0), Vite (MIT), TypeScript (Apache-2.0).
 If GLB models are added, place them in `public/models/`, record source + licence in
 `src/assets/README.md` and in the `license` field of the `VehicleDef.model`.
+
+## 10. v1.1 vehicle and gameplay overhaul (branch `v1.1-overhaul`)
+
+**Why the cars drifted too much (fixed).** In v1.0 a "power-over" rule started a drift
+whenever slip passed 0.32 rad above 14 m/s. Ordinary full-lock steering reached that, and
+drift grip is very low, so normal corners turned into 30–47° slides lasting about 1.3 s.
+The drift exit also needed slip below 0.1 for 0.22 s, so slides ran on.
+
+**New drift model (`VehiclePhysics.ts`, `Handling.ts`).**
+- Normal driving is planted. Steering authority is capped by a lateral-acceleration limit
+  (`maxLateral`), so the car can't out-turn its grip.
+- Drifts start mainly from a **Shift flick** (Shift + steer above about 40 km/h). Power-over
+  entry exists only in the Drift preset.
+- Releasing Shift starts a timed **recovery** (`recoverTime`). `driftBlend` (1→0) smoothly
+  blends grip, yaw target, yaw damping and visual steer back to normal, so there is no snap.
+- A max-angle limiter (`maxAngle`) pulls back over-rotation while drifting.
+- Per-car handling stats are unchanged; the preset multiplies them.
+
+| Preset | Normal slip | Shift-drift end after release |
+| --- | --- | --- |
+| Grip | about 2.5–4° | about 0.37 s |
+| Balanced (default) | about 3–4.5° | about 0.54 s |
+| Drift | about 3–5° (power-over can hold a slide on throttle) | held while on throttle |
+
+These were measured with scripted full-lock turns before the first wall contact. Drift angles
+differ by car: Hachi 41–48°, Kaze 26–31°, Ironclad 20–26°, Ion about 18°.
+Settings → Handling → *Handling preset* (`UserSettings.handling`). Old saves default to Balanced.
+
+**Camera (`CameraRig.ts`).**
+- Exponential damping everywhere, with a closer and lower chase framing.
+- Settings → *Camera distance* (0.8–1.3, `UserSettings.cameraDistance`).
+- Speed and nitro FOV ease in and out instead of jumping.
+- Shake is reduced.
+- Landings give a spring dip (`addLanding`).
+- Drift look-ahead is blended by `driftBlend`.
+- Chase ↔ cinematic switches with a smooth blend; cinematic is a low side-offset shot with a slow swing.
+
+**Cars (`BodyGen.ts`, `CarParts.ts`, `CarTextures.ts`, `VehicleBuilder.ts`).**
+- Each body is a loft of rounded cross-sections driven by smooth profile curves. It has true
+  wheel-arch openings, fender crowns, flares, rear haunches, sills and a tumblehome greenhouse
+  with pillars and a roof.
+- `VehicleDefs.shape.style` sets per-car traits: door count, grille type, side intakes, fender
+  and hood vents, rear louvres, diffuser, chrome and caliper colour. That gives all 8 cars
+  distinct silhouettes.
+- Lights, grilles, vents and the plate are canvas textures projected onto the body surface.
+- Panel seams, door handles and metallic flake are drawn in the paint shader.
+- Other parts: lathe-built tyres with tread, 5 concave rim designs, brake discs and calipers,
+  mirrors, airfoil spoilers and an interior.
+- All customization still works. 256 car × option combinations were rendered without error.
+  Each car is about 22k triangles.
+- Traffic uses a cheap vertex-coloured version of the same body generator.
+
+**Graphics.**
+- Wet road: puddle patches become mirror-smooth and darker as wetness rises (`Materials.ts`).
+- A soft cool fill light follows the player car so paint reads at night.
+- Bloom is lower (base 0.28).
+- Nitro: each exhaust gets a blue flame cone (two crossed textured planes), a white-hot inner
+  core, a nozzle glow sprite and sparse spark particles. It ramps in and out, flickers per pipe,
+  and surges about 25% longer for the first 0.4 s. Tuning is in `Effects.update` (search
+  "nitro flames"). Spark particles are deliberately sparse: additive particles quickly stack
+  into a white blob.
+- Tyre smoke comes from the contact patch, billows outwards and lingers.
+- Traffic lights are textured and brake lights are brighter.
+
+**Why no GLB cars.** Free, legally reusable car models are mostly low-poly CC0 kits or
+real-brand replicas (trademark risk). None support the game's customization (body kits, arches,
+liveries, decals, tint) or match all 8 silhouettes. The procedural route keeps every option
+working and needs no external assets.
+
+**Test hooks (dev only).** `window.midnight.autopilot`, `autoNitro` and `autoHandbrake` drive
+the car for automated screenshots and tests. They are off by default.
+
+## 11. Next: UI/UX overhaul (Codex)
+
+The engine, cars, handling, camera and effects are done for this phase. The UI layer is the
+remaining work. What Codex needs to know:
+
+**Keep (do not change behaviour):**
+- **Controls, exactly as they are:** Arrows drive/steer, E nitro, Shift drift, Space jump,
+  C camera, V look behind, R reset, Esc pause. No WASD defaults. Remapping stays in Settings.
+- **All 7 modes:** Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run,
+  Zen Drive and Custom Run. Their definitions are in `src/game/Run.ts` (`RUN_MODES`).
+  Custom Run passes `biome`, `trafficDensity` and `rain` in `SessionOptions`
+  (see `Menus.start`).
+- **Every customization option** (`src/vehicles/Customization.ts`). The garage preview and
+  gameplay use the same `VehicleVisual`, so `engine.applyCustomization()` updates both.
+
+**New settings the new UI must expose** (both are in `UserSettings`, saved via `Storage`):
+- `handling`: `'grip' | 'balanced' | 'drift'`. Use `HANDLING_MODES` and `HANDLING_LABELS`
+  from `src/core/Settings.ts`, not from physics. Currently in Settings → Handling.
+- `cameraDistance`: a number from 0.8 to 1.3 (default 1). Currently a range slider in Settings.
+- Apply both with `engine.updateSettings(...)`. `Game.applyPresentation` pushes them to
+  the physics and the camera.
+
+**Files Codex owns:** `src/ui/Hud.ts`, `src/ui/Menus.ts`, `src/style.css`. Replace them
+freely, keeping the boot order in `main.ts`. Use only `MidnightEngine` and `engine.events`
+(§4). If the UI needs something new (for example per-preset stat previews), add it to
+`EngineAPI.ts` and implement it in `Game.ts`.
+
+**Showroom hooks for the garage UI:**
+- `previewVehicle(id)`: works only in the `menu` state.
+- `orbitShowroom(yaw, pitch, zoom)`.
+- Visual quality per car is about 22k triangles. The body generator runs once per car and
+  is cached; switching customization rebuilds only the affected parts.
+
+**Testing tips:**
+- `window.midnight` is the Game. Set `.autopilot = true` for hands-free driving, and
+  `.autoNitro` / `.autoHandbrake` to test nitro and drift visuals.
+- Scripted runs **earn real credits** in the local save. Back up the
+  `midnight-unlimited:save` localStorage key first and restore it afterwards.
+- Run `npm run build` before every commit. Don't merge to `main` or deploy without the
+  owner's approval.
+
+**Ideas worth considering (not started):**
+- A short handling-preset explainer when a player first drifts.
+- A HUD cue for drift recovery.
+- A camera-distance preview in Settings.
+

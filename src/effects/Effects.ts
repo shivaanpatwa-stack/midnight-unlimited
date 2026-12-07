@@ -4,6 +4,7 @@
  * fixed-size pools sized by the graphics preset.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, damp } from '../core/rng';
 import type { GraphicsPreset } from '../core/Settings';
 import { ParticlePool } from './Particles';
@@ -227,6 +228,45 @@ class SpeedLines {
   }
 }
 
+// ---------------------------------------------------------------- nitro flame
+let flameTex: THREE.CanvasTexture | null = null;
+/** Teardrop flame: hot white core at u=0 (nozzle) fading to a blue tip at u=1. */
+function flameTexture(): THREE.CanvasTexture {
+  if (flameTex) return flameTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 32;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(128, 32);
+  for (let x = 0; x < 128; x++) {
+    const u = x / 127;
+    const halfW = 0.5 * (1 - u) ** 0.7 * (0.6 + 0.4 * Math.sin(Math.min(1, u * 6) * Math.PI / 2));
+    for (let y = 0; y < 32; y++) {
+      const v = Math.abs(y / 31 - 0.5);
+      const a = Math.max(0, 1 - v / Math.max(halfW, 1e-3)) ** 1.5 * (1 - u) ** 0.8;
+      const core = Math.max(0, 1 - u * 3) * Math.max(0, 1 - v * 5);
+      const i = (y * 128 + x) * 4;
+      img.data[i] = 255 * Math.min(1, 0.25 + core);
+      img.data[i + 1] = 255 * Math.min(1, 0.45 + core);
+      img.data[i + 2] = 255;
+      img.data[i + 3] = 255 * Math.min(1, a);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  flameTex = new THREE.CanvasTexture(c);
+  flameTex.colorSpace = THREE.SRGBColorSpace;
+  return flameTex;
+}
+
+/** Two crossed planes along -z (exhaust direction), unit length, nozzle at z = 0. */
+function flameGeometry(): THREE.BufferGeometry {
+  const a = new THREE.PlaneGeometry(1, 0.22).rotateY(Math.PI / 2).translate(0, 0, -0.5);
+  const b = new THREE.PlaneGeometry(1, 0.22).rotateY(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, 0, -0.5);
+  // PlaneGeometry u runs along +x before rotation -> after rotateY(π/2) along -z. Good: u=0 at nozzle.
+  const g = mergeGeometries([a, b])!;
+  return g;
+}
+
 // ---------------------------------------------------------------- effects facade
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -238,8 +278,16 @@ export class Effects {
   private skids: SkidMarks;
   private rain: Rain;
   private speedLines: SpeedLines;
-  private flames: THREE.Sprite[] = [];
-  private flameMat: THREE.SpriteMaterial;
+  private flames: THREE.Mesh[] = [];
+  private flameCores: THREE.Mesh[] = [];
+  private flameTips: THREE.Sprite[] = [];
+  private flameMat: THREE.MeshBasicMaterial;
+  private flameCoreMat: THREE.MeshBasicMaterial;
+  private flameTipMat: THREE.SpriteMaterial;
+  private flameGeo = flameGeometry();
+  private flameLevel = 0;
+  /** Seconds since nitro was last engaged (drives the short ignition surge). */
+  private nitroTime = 0;
   private wetStreaks: THREE.Mesh[] = [];
   private wetMatTail: THREE.MeshBasicMaterial;
   private wetMatHead: THREE.MeshBasicMaterial;
@@ -256,7 +304,10 @@ export class Effects {
     this.speedLines = new SpeedLines();
     this.group.add(this.smoke.points, this.glow.points, this.skids.mesh, this.rain.lines);
     camera.add(this.speedLines.lines);
-    this.flameMat = new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.35, 0.6, 2.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    this.flameMat = new THREE.MeshBasicMaterial({ map: flameTexture(), color: new THREE.Color(0.75, 0.95, 1.7), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide, opacity: 0 });
+    // White-hot inner core and a nozzle glow: give the flame depth without making it bigger.
+    this.flameCoreMat = new THREE.MeshBasicMaterial({ map: flameTexture(), color: new THREE.Color(1.2, 1.2, 1.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide, opacity: 0 });
+    this.flameTipMat = new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.55, 0.8, 1.9), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     this.wetMatTail = new THREE.MeshBasicMaterial({ map: streakTexture(), color: 0xff2a1a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     this.wetMatHead = new THREE.MeshBasicMaterial({ map: streakTexture(), color: 0xd8e4ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
   }
@@ -269,16 +320,33 @@ export class Effects {
   /** Attach car-bound effects (nitro flames, wet light streaks) to a new car. */
   attachCar(visual: VehicleVisual): void {
     for (const f of this.flames) f.removeFromParent();
+    for (const f of this.flameCores) f.removeFromParent();
+    for (const f of this.flameTips) f.removeFromParent();
     for (const s of this.wetStreaks) { s.removeFromParent(); s.geometry.dispose(); }
     this.flames = [];
+    this.flameCores = [];
+    this.flameTips = [];
     this.wetStreaks = [];
     for (const p of visual.exhausts) {
-      const sp = new THREE.Sprite(this.flameMat);
-      sp.position.copy(p).add(_v.set(0, 0, -0.25));
-      sp.scale.set(0.5, 0.5, 0.5);
-      sp.visible = false;
-      visual.body.add(sp);
-      this.flames.push(sp);
+      const fl = new THREE.Mesh(this.flameGeo, this.flameMat);
+      fl.position.copy(p).add(_v.set(0, 0, -0.07));
+      fl.visible = false;
+      fl.renderOrder = 6;
+      visual.body.add(fl);
+      this.flames.push(fl);
+      const core = new THREE.Mesh(this.flameGeo, this.flameCoreMat);
+      core.position.copy(fl.position);
+      core.visible = false;
+      core.renderOrder = 7;
+      visual.body.add(core);
+      this.flameCores.push(core);
+      const tip = new THREE.Sprite(this.flameTipMat);
+      tip.position.copy(p).add(_v.set(0, 0, -0.05));
+      tip.scale.setScalar(0.45);
+      tip.visible = false;
+      tip.renderOrder = 7;
+      visual.body.add(tip);
+      this.flameTips.push(tip);
     }
     // Simulated wet-road reflections: light streaks stretched on the road
     // below each light (what a real reflection of a lamp on wet asphalt looks like from a low angle).
@@ -306,20 +374,41 @@ export class Effects {
     const fx = Math.sin(ph.yaw), fz = Math.cos(ph.yaw);
     const rx = -fz, rz = fx;
     // ---- nitro flames ----
-    const flick = 0.75 + Math.random() * 0.5;
-    for (const f of this.flames) {
-      f.visible = ph.nitroActive;
-      if (ph.nitroActive) f.scale.set(0.45 * flick, 0.45 * flick, 1);
+    // Flames ramp in/out instead of popping, with a length flicker.
+    this.flameLevel += ((ph.nitroActive ? 1 : 0) - this.flameLevel) * damp(ph.nitroActive ? 14 : 8, dt);
+    this.nitroTime = ph.nitroActive ? this.nitroTime + dt : 0;
+    // Ignition surge: ~30% longer for the first moment of a boost, settling in ~0.4 s.
+    const surge = 1 + 0.25 * Math.exp(-this.nitroTime * 6) * (ph.nitroActive ? 1 : 0);
+    const lv = this.flameLevel;
+    const on = lv > 0.02;
+    this.flameMat.opacity = lv;
+    this.flameCoreMat.opacity = lv * 0.9;
+    this.flameTipMat.opacity = lv * 0.7;
+    for (let i = 0; i < this.flames.length; i++) {
+      // Independent flicker per exhaust so twin pipes don't pulse in lockstep.
+      const flick = 0.85 + Math.random() * 0.3;
+      const w = 1.0 + 0.4 * lv;
+      const len = (0.75 + 0.55 * lv) * flick * surge; // ~1.3-1.5 m at full boost
+      const f = this.flames[i];
+      f.visible = on;
+      f.scale.set(w, w, len);
+      const c = this.flameCores[i];
+      c.visible = on;
+      c.scale.set(w * 0.45, w * 0.45, len * 0.5);
+      const t = this.flameTips[i];
+      t.visible = on;
+      t.scale.setScalar((0.38 + 0.12 * Math.random()) * (0.6 + 0.4 * lv));
     }
     if (ph.nitroActive) {
       for (const p of vis.exhausts) {
         _w.copy(p).applyMatrix4(vis.body.matrixWorld);
-        for (let k = 0; k < 2; k++) {
+        // Sparse, dim sparks: additive particles stack up fast, so keep them a subtle trail.
+        if (Math.random() < 0.6) {
           this.glow.emit({
             x: _w.x + origin.x, y: _w.y + origin.y, z: _w.z + origin.z,
-            vx: ph.vel.x * 0.85 - fx * (6 + Math.random() * 4), vy: Math.random() * 0.5, vz: ph.vel.z * 0.85 - fz * (6 + Math.random() * 4),
-            life: 0.12 + Math.random() * 0.1, size0: 0.55, size1: 0.12,
-            r: 0.3 + Math.random() * 0.4, g: 0.5, b: 1.8, alpha: 1, gravity: 0, drag: 2,
+            vx: ph.vel.x * 0.8 - fx * (8 + Math.random() * 6), vy: Math.random() * 0.4, vz: ph.vel.z * 0.8 - fz * (8 + Math.random() * 6),
+            life: 0.1 + Math.random() * 0.1, size0: 0.32, size1: 0.06,
+            r: 0.25 + Math.random() * 0.3, g: 0.45, b: 1.5, alpha: 0.55, gravity: 0, drag: 2,
           });
         }
       }
@@ -329,8 +418,8 @@ export class Effects {
     const sliding = ph.onGround && (ph.drifting || (ph.handbrake && speed > 6) || Math.abs(ph.slip) > 0.25);
     const burnout = ph.onGround && ph.throttle > 0.8 && speed < 9 && ph.vF >= 0;
     const lockup = ph.onGround && ph.brakeInput > 0.8 && speed > 18 && ph.vF > 0;
-    const smokeRate = (sliding ? clamp(Math.abs(ph.slip) * 2 + 0.3, 0.3, 1) : 0) + (burnout ? 1 : 0);
-    this.smokeAccum += smokeRate * dt * 70 * (this.quality.maxParticles / 2000);
+    const smokeRate = (sliding ? clamp(Math.abs(ph.slip) * 1.8 + 0.25, 0.25, 1) * clamp(speed / 12, 0.4, 1) : 0) + (burnout ? 1 : 0);
+    this.smokeAccum += smokeRate * dt * 60 * (this.quality.maxParticles / 2000);
     for (let wi = 0; wi < 4; wi++) {
       const w = vis.wheels[wi];
       const rear = !w.front;
@@ -345,17 +434,19 @@ export class Effects {
       this.smokeAccum -= 1;
       const w = vis.wheels[2 + (Math.random() < 0.5 ? 0 : 1)];
       w.pivot.getWorldPosition(_v);
-      const grey = 0.5 + Math.random() * 0.25;
+      // Light, slightly cool smoke from the contact patch that billows, rises and lingers.
+      const grey = 0.62 + Math.random() * 0.18;
+      const out = w.side * (0.8 + Math.random() * 1.2);
       this.smoke.emit({
-        x: _v.x + origin.x + (Math.random() - 0.5) * 0.4,
-        y: _v.y + origin.y - 0.1,
-        z: _v.z + origin.z + (Math.random() - 0.5) * 0.4,
-        vx: ph.vel.x * 0.25 + (Math.random() - 0.5) * 2 + w.side * rx * 1.5,
-        vy: 0.6 + Math.random() * 1.2,
-        vz: ph.vel.z * 0.25 + (Math.random() - 0.5) * 2 + w.side * rz * 1.5,
-        life: 1.2 + Math.random() * 1.1,
-        size0: 0.9, size1: 4.2 + Math.random() * 2,
-        r: grey, g: grey, b: grey * 1.05, alpha: 0.32 * (1 - wetness * 0.5), gravity: -0.3, drag: 1.6,
+        x: _v.x + origin.x + (Math.random() - 0.5) * 0.35,
+        y: _v.y + origin.y - vis.shape.wheelRadius * 0.6,
+        z: _v.z + origin.z + (Math.random() - 0.5) * 0.35,
+        vx: ph.vel.x * 0.3 + (Math.random() - 0.5) * 1.6 - rx * out,
+        vy: 0.35 + Math.random() * 0.9,
+        vz: ph.vel.z * 0.3 + (Math.random() - 0.5) * 1.6 - rz * out,
+        life: 1.6 + Math.random() * 1.4,
+        size0: 0.7, size1: 5 + Math.random() * 2.5,
+        r: grey, g: grey, b: grey * 1.06, alpha: 0.24 * (1 - wetness * 0.6), gravity: -0.25, drag: 1.3,
       });
     }
 
@@ -407,13 +498,22 @@ export class Effects {
 
   hideCarEffects(): void {
     for (const flame of this.flames) flame.visible = false;
+    for (const flame of this.flameCores) flame.visible = false;
+    for (const tip of this.flameTips) tip.visible = false;
+    this.flameLevel = 0;
+    this.nitroTime = 0;
     for (const streak of this.wetStreaks) streak.visible = false;
   }
 
   dispose(): void {
     for (const f of this.flames) f.removeFromParent();
+    for (const f of this.flameCores) f.removeFromParent();
+    for (const f of this.flameTips) f.removeFromParent();
     for (const streak of this.wetStreaks) { streak.removeFromParent(); streak.geometry.dispose(); }
     this.flameMat.dispose();
+    this.flameCoreMat.dispose();
+    this.flameTipMat.dispose();
+    this.flameGeo.dispose();
     this.wetMatTail.dispose();
     this.wetMatHead.dispose();
     for (const drawable of [...this.group.children, this.speedLines.lines]) {

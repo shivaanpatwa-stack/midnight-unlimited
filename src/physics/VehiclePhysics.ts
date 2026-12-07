@@ -14,6 +14,7 @@ import { clamp, damp } from '../core/rng';
 import type { DriveInput } from '../input/InputManager';
 import { BARRIER, Road } from '../world/Road';
 import type { HandlingStats } from '../vehicles/VehicleDefs';
+import { HANDLING_PRESETS, type HandlingPreset } from './Handling';
 
 export const AIR_GRAVITY = 15;
 
@@ -44,7 +45,11 @@ export class VehiclePhysics {
   vR = 0;
   slip = 0;
   drifting = false;
-  private driftExitTimer = 0;
+  /** 0..1 progress of the post-drift recovery (0 while the drift is held). */
+  private recover = 0;
+  /** 0 = normal handling, 1 = full drift handling (smoothed). */
+  driftBlend = 0;
+  handlingPreset: HandlingPreset = HANDLING_PRESETS.balanced;
   nitro = 0;
   nitroActive = false;
   jumpCooldown = 0;
@@ -92,7 +97,7 @@ export class VehiclePhysics {
     this.yaw = p.heading;
     this.vel.set(p.fx * speed, 0, p.fz * speed);
     this.vF = speed;
-    this.vR = this.slip = this.driftExitTimer = this.noStick = 0;
+    this.vR = this.slip = this.recover = this.driftBlend = this.noStick = 0;
     this.jumpCooldown = 0;
     this.nitroActive = false;
     this.yawRate = 0;
@@ -142,7 +147,7 @@ export class VehiclePhysics {
       // drag, rolling resistance, engine braking
       a -= Math.sign(vF) * (0.35 + 0.0007 * vF * vF);
       if (input.throttle === 0 && input.brake === 0) a -= Math.sign(vF) * 1.6;
-      if (input.handbrake) a -= Math.sign(vF) * (this.drifting ? 2.2 : 7);
+      if (input.handbrake) a -= Math.sign(vF) * (this.drifting ? 1.6 : 5);
       // gravity along slope
       const p = this.road.pointAt(this.roadS, this.pt);
       a -= 9.81 * p.slope * 0.7;
@@ -152,48 +157,77 @@ export class VehiclePhysics {
       else vF = nv;
 
       // ---------- drift state ----------
+      // Normal driving never turns into a drift by itself: drifts start with Shift
+      // (or, on the Drift preset only, with throttle at a big slip angle). Releasing
+      // Shift starts a timed recovery that blends grip and steering back to normal.
+      const h = this.handlingPreset;
       this.slip = Math.atan2(vR, Math.max(Math.abs(vF), 1));
       const absSlip = Math.abs(this.slip);
+      const powerOver = h.powerOver > 0 && input.throttle > 0.6 && speed > 14;
       if (!this.drifting) {
-        const flick = input.handbrake && speed > 11 && Math.abs(input.steer) > 0.15;
-        const powerOver = absSlip > 0.32 && speed > 14;
-        if (flick || powerOver) {
+        const flick = input.handbrake && speed > 11 && vF > 5 && Math.abs(input.steer) > 0.2;
+        if (flick || (powerOver && absSlip > h.powerOver)) {
           this.drifting = true;
-          this.driftExitTimer = 0;
-          if (flick) this.yawRate += -input.steer * 0.9 * (0.5 + st.driftEase);
+          this.recover = 0;
+          if (flick) this.yawRate += -input.steer * 0.6 * (0.5 + st.driftEase) * h.entryKick;
           this.events.onDriftStart();
         }
       } else {
-        const settled = absSlip < 0.1 && !input.handbrake;
-        this.driftExitTimer = settled ? this.driftExitTimer + dt : 0;
-        if (this.driftExitTimer > 0.22 || speed < 7) {
+        const held = input.handbrake || (powerOver && absSlip > h.powerOver * 0.75);
+        this.recover = held ? Math.max(0, this.recover - dt * 4) : Math.min(1, this.recover + dt / h.recoverTime);
+        if (this.recover >= 1 || (this.recover > 0.25 && absSlip < 0.06) || speed < 7) {
           this.drifting = false;
+          this.recover = 0;
           this.events.onDriftEnd();
         }
       }
+      // 1 = full drift handling, 0 = normal handling; smooth in between.
+      const r = this.recover;
+      const target = this.drifting ? 1 - r * r * (3 - 2 * r) : 0;
+      this.driftBlend += (target - this.driftBlend) * damp(this.drifting ? 10 : 14, dt);
+      const db = this.driftBlend;
 
       // ---------- steering / yaw ----------
       const dir = vF >= -0.5 ? 1 : -1;
-      const authority = (st.steerRate / (1 + Math.abs(vF) / st.steerFalloff)) * clamp(Math.abs(vF) / 5, 0, 1);
-      let target = -input.steer * authority * dir;
-      if (this.drifting) {
-        // Hold the angle: the slide keeps rotating the car unless counter-steered.
-        target = -input.steer * authority * st.driftSteer - this.slip * 0.9 * st.driftEase;
-        // Counter-steer catches the slide.
-        if (Math.sign(input.steer) === Math.sign(this.slip) && Math.abs(input.steer) > 0.1) target *= 0.85;
+      const absV = Math.abs(vF);
+      const lowSpeed = clamp(absV / 5, 0, 1);
+      const gripScale = Math.sqrt(st.grip / 7.5);
+      // Normal: speed-sensitive authority, capped by a cornering-acceleration limit so
+      // high-speed steering stays smooth instead of twitchy.
+      let authority = (st.steerRate / (1 + absV / st.steerFalloff)) * lowSpeed;
+      authority = Math.min(authority, (h.maxLateral * gripScale) / Math.max(absV, 1));
+      const normalTarget = -input.steer * authority * dir;
+      let yawTarget = normalTarget;
+      if (db > 0.001) {
+        // Drift: steering sets the angle, the slide self-aligns unless held, and
+        // counter-steer catches it. Past maxAngle the car is pulled back (no spins).
+        const driftAuth = (st.steerRate / (1 + absV / (st.steerFalloff * 1.5))) * lowSpeed;
+        let driftTarget = -input.steer * driftAuth * st.driftSteer - this.slip * 0.9 * st.driftEase;
+        if (Math.sign(input.steer) === Math.sign(this.slip) && Math.abs(input.steer) > 0.1) driftTarget -= Math.sign(this.slip) * 0.35 * Math.abs(input.steer);
+        const over = absSlip - h.maxAngle;
+        if (over > 0) driftTarget -= Math.sign(this.slip) * over * 7;
+        yawTarget = normalTarget + (driftTarget - normalTarget) * db;
       }
-      this.yawRate += (target - this.yawRate) * damp(this.drifting ? 5 : 9, dt);
+      this.yawRate += (yawTarget - this.yawRate) * damp(9 - 4 * db, dt);
 
       // ---------- lateral grip ----------
-      let grip = (this.drifting ? st.driftGrip : st.grip) * (1 - 0.17 * this.surfaceWetness);
-      if (input.handbrake) grip *= this.drifting ? 0.55 : 0.4;
-      // Throttle in a drift keeps the rear loose; lifting tightens it.
-      if (this.drifting) grip *= input.throttle > 0.5 ? 0.85 : 1.4;
+      const wet = 1 - 0.17 * this.surfaceWetness;
+      const normalGrip = st.grip * h.gripMul * wet;
+      let driftGrip = st.driftGrip * h.driftGripMul * wet;
+      if (this.drifting) {
+        if (input.handbrake) driftGrip *= 0.75;
+        // Throttle keeps the rear loose; lifting tightens it.
+        driftGrip *= input.throttle > 0.5 ? 0.9 : 1.35;
+      }
+      // Blend geometrically so recovery feels progressive rather than a sudden grab.
+      let grip = normalGrip * Math.pow(driftGrip / normalGrip, db);
+      // Handbrake without a drift (straight-line Shift) loosens the rear a little.
+      if (input.handbrake && !this.drifting) grip *= 0.7;
       const vR0 = vR;
       vR *= Math.exp(-grip * dt);
       // Arcade momentum: some of the scrubbed lateral speed carries forward.
-      if (vF > 0) vF += Math.abs(vR0 - vR) * (this.drifting ? 0.55 : 0.2);
-      if (this.drifting) vF -= 0.9 * dt * (1 - input.throttle * 0.6);
+      if (vF > 0) vF += Math.abs(vR0 - vR) * (0.12 + 0.4 * db);
+      if (this.drifting) vF -= 0.9 * dt * (1 - input.throttle * 0.6) * db;
 
       this.vel.x = fx * vF + rx * vR;
       this.vel.z = fz * vF + rz * vR;
@@ -303,7 +337,7 @@ export class VehiclePhysics {
     this.wheelSpin[1] += rollRate * dt;
     this.wheelSpin[2] += rearSpin * dt;
     this.wheelSpin[3] += rearSpin * dt;
-    const steerTarget = this.drifting ? clamp(this.slip * 1.1, -0.6, 0.6) : input.steer * 0.45;
+    const steerTarget = input.steer * 0.45 + (clamp(this.slip * 1.1, -0.6, 0.6) - input.steer * 0.45) * this.driftBlend;
     this.steerVisual += (steerTarget - this.steerVisual) * damp(12, dt);
 
     // Gearbox model (purely cosmetic / audio).

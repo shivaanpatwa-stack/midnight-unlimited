@@ -33,6 +33,7 @@ import { Sky } from '../world/Sky';
 import { FinishGate } from '../world/FinishGate';
 import { PhysicsWorld, type ContactResult } from '../physics/PhysicsWorld';
 import { VehiclePhysics, type PhysicsEvents } from '../physics/VehiclePhysics';
+import { HANDLING_PRESETS } from '../physics/Handling';
 import { TrafficManager } from '../traffic/TrafficManager';
 import { VEHICLES, getVehicleDef, type HandlingStats, type VehicleDef } from '../vehicles/VehicleDefs';
 import { VehicleVisual } from '../vehicles/VehicleBuilder';
@@ -83,6 +84,7 @@ export class Game implements MidnightEngine {
   private hemi: THREE.HemisphereLight;
   private moon: THREE.DirectionalLight;
   private passLight: THREE.PointLight;
+  private carFill: THREE.PointLight;
 
   // player
   player!: VehiclePhysics;
@@ -100,6 +102,9 @@ export class Game implements MidnightEngine {
   private contacts: ContactResult[] = [];
   private autoTargetD = LANES[2];
   autopilot = false;
+  /** Test hook: lets the autopilot hold nitro / handbrake (dev screenshots only). */
+  autoNitro = false;
+  autoHandbrake = false;
 
   // session
   private seed = 1;
@@ -174,6 +179,10 @@ export class Game implements MidnightEngine {
     this.scene.add(this.moon, this.moon.target);
     this.passLight = new THREE.PointLight(0xffb46b, 0, 22, 1.6);
     this.scene.add(this.passLight);
+    // Soft cool fill from behind/above the car so paint and shape read at night
+    // (stands in for ambient city light; dimmed in tunnels which have their own lamps).
+    this.carFill = new THREE.PointLight(0xa8b8ff, 0, 14, 1.4);
+    this.scene.add(this.carFill);
 
     this.mats = createWorldMaterials(this.renderer.renderer);
     this.sky = new Sky(this.mats.water);
@@ -226,7 +235,8 @@ export class Game implements MidnightEngine {
       if (playing) this.scoring.landed(airtime, impact);
       const strength = clamp(impact / 12, 0, 1);
       if (airtime > 0.25) {
-        this.rig.addImpulse(strength * 0.9);
+        this.rig.addImpulse(strength * 0.35);
+        this.rig.addLanding(strength);
         this.effects.landing(this.player.pos.x, this.player.pos.y, this.player.pos.z, strength);
         this.audio.land(impact);
       }
@@ -275,6 +285,7 @@ export class Game implements MidnightEngine {
       this.road,
       this.physicsEvents,
     );
+    this.player.handlingPreset = HANDLING_PRESETS[this.storage.data.settings.handling] ?? HANDLING_PRESETS.balanced;
     this.physicsWorld.setPlayerBox(def.body.width / 2, 0.7, def.body.length / 2);
     if (old) {
       // Swap cars in place, keeping speed.
@@ -585,6 +596,8 @@ export class Game implements MidnightEngine {
     if (this.effects) this.effects.setViewportHeight(window.innerHeight * this.renderer.pixelRatio);
     this.rig.shakeAmount = settings.reducedMotion ? 0 : settings.cameraShake;
     this.rig.reducedMotion = settings.reducedMotion;
+    this.rig.distanceScale = settings.cameraDistance;
+    if (this.player) this.player.handlingPreset = HANDLING_PRESETS[settings.handling] ?? HANDLING_PRESETS.balanced;
     this.audio.setVolume(settings.masterVolume);
     this.audio.setMix(settings.engineVolume, settings.effectsVolume);
     document.documentElement.classList.toggle('reduce-motion', settings.reducedMotion);
@@ -778,8 +791,8 @@ export class Game implements MidnightEngine {
     const cruise = this.run.mode === 'sprint' ? 65 : 48;
     out.throttle = p.speed < cruise ? 1 : 0.2;
     out.brake = 0;
-    out.handbrake = false;
-    out.nitro = false;
+    out.handbrake = this.autoHandbrake;
+    out.nitro = this.autoNitro;
     return out;
   }
 
@@ -976,6 +989,9 @@ export class Game implements MidnightEngine {
       this.passLight.color.set(this.inTunnel ? 0xffa050 : da.lightColor);
     } else this.passLight.intensity *= 0.9;
     this.passLight.position.set(cr.x, cr.y + (this.inTunnel ? 6 : 8), cr.z);
+    const fyaw = this.renderYaw;
+    this.carFill.position.set(cr.x - Math.sin(fyaw) * 4.5, cr.y + 3.2, cr.z - Math.cos(fyaw) * 4.5);
+    this.carFill.intensity = this._state === 'photo' ? 3 : 4.5 * (1 - this.tunnelBlend * 0.5);
 
     // Water plane for coastal sections.
     const water = Math.max(b.waterLeft, b.waterRight);
@@ -1019,7 +1035,7 @@ export class Game implements MidnightEngine {
     this.scene.environmentIntensity = this.storage.data.settings.reflections ? 0.76 : 0;
     this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.rainIntensity);
     this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, this.rig.reducedMotion);
-    this.renderer.setBloomStrength(0.35 + (p.nitroActive ? 0.09 : 0) + this.tunnelBlend * 0.035);
+    this.renderer.setBloomStrength(0.28 + (p.nitroActive ? 0.05 : 0) + this.tunnelBlend * 0.03);
 
     // ---- audio ----
     this.audio.update({

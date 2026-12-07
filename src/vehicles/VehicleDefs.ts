@@ -61,6 +61,32 @@ export interface BodyShape {
   taillights: 'bar' | 'round' | 'split';
   hoodScoop?: boolean;
   exhaust: 'single' | 'dual' | 'quad' | 'center';
+  /** Optional styling details for the procedural body (all default to a plain body). */
+  style?: BodyStyle;
+}
+
+export interface BodyStyle {
+  /** Number of side doors (panel lines). Default 2. */
+  doors?: 2 | 4;
+  /** Main front grille texture. */
+  grille?: 'mesh' | 'slats' | 'wide' | 'split' | 'none';
+  /** Extra half-width at the front / rear wheel arches (m). */
+  flare?: number;
+  haunch?: number;
+  /** Greenhouse inward lean (0..0.35). */
+  tumblehome?: number;
+  /** Side air intake ahead of the rear wheel (mid-engine cars). */
+  sideIntake?: boolean;
+  /** Vent behind the front wheel. */
+  fenderVent?: boolean;
+  hoodVents?: boolean;
+  /** Louvres over the rear glass / engine cover. */
+  rearLouvres?: boolean;
+  diffuser?: 'small' | 'race';
+  /** Chrome bumper bars (classic cars). */
+  chrome?: boolean;
+  /** Brake caliper colour. */
+  caliper?: number;
 }
 
 export interface VehicleDef {
@@ -93,6 +119,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.16, noseH: 0.58, hoodH: 0.86, beltH: 0.92, deckH: 0.98, tailH: 0.94, roofH: 1.34,
       windshieldZ: 0.7, roofFrontZ: -0.05, roofRearZ: -0.95, rearGlassZ: -1.55, cabinWidth: 0.84,
       headlights: 'slim', taillights: 'round', exhaust: 'single',
+      style: { grille: 'mesh', flare: 0.025, haunch: 0.04, tumblehome: 0.2, fenderVent: true, diffuser: 'small', caliper: 0xd4a020 },
     },
   },
   {
@@ -110,6 +137,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.15, noseH: 0.62, hoodH: 0.84, beltH: 0.9, deckH: 0.96, tailH: 0.98, roofH: 1.36,
       windshieldZ: 0.62, roofFrontZ: 0.0, roofRearZ: -1.25, rearGlassZ: -1.95, cabinWidth: 0.86,
       headlights: 'popup', taillights: 'bar', exhaust: 'single',
+      style: { grille: 'slats', flare: 0.01, haunch: 0.015, tumblehome: 0.14, caliper: 0x3a3d44 },
     },
   },
   {
@@ -127,6 +155,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.12, noseH: 0.42, hoodH: 0.72, beltH: 0.86, deckH: 0.98, tailH: 0.98, roofH: 1.16,
       windshieldZ: 1.0, roofFrontZ: 0.25, roofRearZ: -0.45, rearGlassZ: -1.55, cabinWidth: 0.76,
       headlights: 'slim', taillights: 'bar', exhaust: 'quad',
+      style: { grille: 'wide', flare: 0.045, haunch: 0.085, tumblehome: 0.26, sideIntake: true, hoodVents: true, rearLouvres: true, diffuser: 'race', caliper: 0xe0b020 },
     },
   },
   {
@@ -144,6 +173,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.17, noseH: 0.78, hoodH: 0.98, beltH: 1.0, deckH: 1.0, tailH: 0.92, roofH: 1.38,
       windshieldZ: 0.25, roofFrontZ: -0.45, roofRearZ: -1.2, rearGlassZ: -1.7, cabinWidth: 0.8,
       headlights: 'round', taillights: 'split', hoodScoop: true, exhaust: 'dual',
+      style: { grille: 'split', flare: 0.015, haunch: 0.06, tumblehome: 0.12, chrome: true, caliper: 0xb02020 },
     },
   },
   {
@@ -159,6 +189,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.17, noseH: 0.67, hoodH: 0.91, beltH: 0.98, deckH: 1.0, tailH: 1.04, roofH: 1.45,
       windshieldZ: 0.91, roofFrontZ: 0.27, roofRearZ: -0.76, rearGlassZ: -1.39, cabinWidth: 0.89,
       headlights: 'bar', taillights: 'split', hoodScoop: true, exhaust: 'dual',
+      style: { doors: 4, grille: 'mesh', flare: 0.04, haunch: 0.04, tumblehome: 0.16, diffuser: 'small', caliper: 0x2a62d0 },
     },
   },
   {
@@ -174,6 +205,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.145, noseH: 0.58, hoodH: 0.82, beltH: 0.89, deckH: 0.92, tailH: 0.86, roofH: 1.22,
       windshieldZ: 0.38, roofFrontZ: -0.18, roofRearZ: -0.79, rearGlassZ: -2.03, cabinWidth: 0.76,
       headlights: 'round', taillights: 'bar', exhaust: 'dual',
+      style: { grille: 'slats', flare: 0.02, haunch: 0.055, tumblehome: 0.22, rearLouvres: true, fenderVent: true, caliper: 0xd03020 },
     },
   },
   {
@@ -189,6 +221,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.14, noseH: 0.65, hoodH: 0.88, beltH: 0.89, deckH: 0.91, tailH: 0.93, roofH: 1.25,
       windshieldZ: 0.5, roofFrontZ: -0.08, roofRearZ: -0.88, rearGlassZ: -1.75, cabinWidth: 0.8,
       headlights: 'slim', taillights: 'split', exhaust: 'center',
+      style: { grille: 'wide', flare: 0.03, haunch: 0.06, tumblehome: 0.22, fenderVent: true, diffuser: 'small', caliper: 0x9aa0a8 },
     },
   },
   {
@@ -204,6 +237,7 @@ export const VEHICLES: VehicleDef[] = [
       clearance: 0.11, noseH: 0.44, hoodH: 0.61, beltH: 0.8, deckH: 0.92, tailH: 0.88, roofH: 1.09,
       windshieldZ: 0.99, roofFrontZ: 0.28, roofRearZ: -0.35, rearGlassZ: -1.4, cabinWidth: 0.69,
       headlights: 'bar', taillights: 'bar', exhaust: 'center',
+      style: { grille: 'none', flare: 0.06, haunch: 0.1, tumblehome: 0.3, sideIntake: true, hoodVents: true, diffuser: 'race', caliper: 0x60d0e0 },
     },
   },
 ];

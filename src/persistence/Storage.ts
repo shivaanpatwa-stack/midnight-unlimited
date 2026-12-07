@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, type UserSettings } from '../core/Settings';
+import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, HANDLING_MODES, type UserSettings } from '../core/Settings';
 import { CHALLENGES, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
 import { RUN_MODES, type RunMode } from '../game/Run';
 import { defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
@@ -53,6 +53,9 @@ function decode(raw: string): SaveData {
     data.settings.bloom = preset.bloom;
   }
   if (s?.units === 'kmh' || s?.units === 'mph') data.settings.units = s.units;
+  // Added in v1.1 (optional fields, older saves fall back to the defaults).
+  if (s && HANDLING_MODES.includes(s.handling)) data.settings.handling = s.handling;
+  data.settings.cameraDistance = Math.min(1.3, Math.max(0.8, nonnegative(s?.cameraDistance, 1)));
   for (const key of ['adaptiveResolution', 'showFps', 'shadows', 'bloom', 'reflections', 'reducedMotion'] as const) {
     if (typeof s?.[key] === 'boolean') data.settings[key] = s[key];
   }

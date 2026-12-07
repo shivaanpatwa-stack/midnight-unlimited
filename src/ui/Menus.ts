@@ -2,7 +2,7 @@ import type { MidnightEngine, PhotoSettings, SessionOptions } from '../game/Engi
 import { achievements, careerLevel, CHALLENGES, levelThreshold, UPGRADE_NAMES, upgradePrice } from '../game/Career';
 import { RUN_MODES, type RunMode } from '../game/Run';
 import { ACTIONS, type Action } from '../input/InputManager';
-import { GRAPHICS_PRESETS, type QualityLevel, type UserSettings } from '../core/Settings';
+import { GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, type QualityLevel, type UserSettings } from '../core/Settings';
 import { BODY_KITS, BUMPERS, DECALS, FINISHES, LIVERIES, SPOILERS, WHEEL_DESIGNS, statRatings, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
 import { BIOMES, type BiomeId } from '../world/Biomes';
 
@@ -296,7 +296,9 @@ export class Menus {
         ${toggle('bloom', 'Bloom')}${toggle('reflections', 'Reflections')}${toggle('showFps', 'Show FPS')}
       </div><div><h2>Sound & motion</h2>
         ${range('masterVolume', 'Master volume')}${range('engineVolume', 'Engine volume')}${range('effectsVolume', 'Effects volume')}
-        ${range('cameraShake', 'Camera shake')}${toggle('reducedMotion', 'Reduced motion')}
+        ${range('cameraShake', 'Camera shake')}${range('cameraDistance', 'Camera distance', 0.8, 1.3)}${toggle('reducedMotion', 'Reduced motion')}
+        <h2>Handling</h2>
+        ${select('Handling preset', 'handling', s.handling, HANDLING_MODES.map((m) => [m, HANDLING_LABELS[m]]), 'setting')}
         <h2>Save data</h2>
         ${button('Export save', 'export-save')}
         ${inRun ? '<p>Return to the garage to import a save.</p>' : `<label class="button file-button">Import save <input type="file" accept=".json,application/json" data-import></label><p>Importing replaces your current save.</p>`}
