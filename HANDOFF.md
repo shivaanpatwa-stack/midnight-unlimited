@@ -1,29 +1,26 @@
-# MIDNIGHT // UNLIMITED — Handoff (v1.1)
+# MIDNIGHT // UNLIMITED — Handoff (v1.1 UI overhaul)
 
 Phase 1 delivers the engine: an endless, procedurally generated night driving
 world with arcade vehicle physics, traffic, scoring, cameras, effects, audio
-foundations, persistence and a temporary HUD/menu. Phase 2 (Codex) builds the
-full game layer on top **without rebuilding the core engine**.
+foundations and persistence. The game layer adds seven driving modes, progression,
+a showroom and customization studio, and the graphite/crimson interface.
 
 - Run: `npm install` then `npm run dev` (http://localhost:5173)
 - Type check + production build: `npm run build` → static site in `dist/`
 - Deploy: push to `main`; `.github/workflows/deploy.yml` publishes `dist/` to GitHub Pages
   at `https://<user>.github.io/midnight-unlimited/` (repo Settings → Pages → Source: *GitHub Actions*).
 
-**Current state (v1.1):** the vehicle and gameplay overhaul is committed on branch
-`v1.1-overhaul`. It is **not merged into `main` and not deployed**, because pushing to `main`
-deploys the public site; that needs the owner's approval. The next step is Codex's UI/UX
-overhaul (see §11). Start from `v1.1-overhaul`.
+**Current state:** the vehicle and gameplay overhaul is committed on `v1.1-overhaul`. The UI overhaul is implemented as local changes on that branch. See §11 for the new showroom and menu flow. Owner approval is required for any commit, push, merge, or deployment.
 
 Stack: Three.js 0.187, TypeScript, Vite 8, Rapier 3D (compat/WASM), Web Audio, LocalStorage.
-No backend, no paid APIs, no external asset URLs.
+No backend, no paid APIs, no external asset URLs. The seven mode previews are bundled WebP captures from the game.
 
 ---
 
 ## 1. Architecture
 
 ```
-main.ts ── boots Rapier WASM → new Game() → Hud + Menus (temporary UI) → game.toMenu()
+main.ts ── boots Rapier WASM → new Game() → Hud + Menus → game.toMenu()
              │
              ▼
 Game (src/game/Game.ts)  implements MidnightEngine (src/game/EngineAPI.ts)
@@ -64,9 +61,7 @@ Game (src/game/Game.ts)  implements MidnightEngine (src/game/EngineAPI.ts)
   Lateral offset `d > 0` is right of travel. Lanes: `LANES = [-5.4, -1.8, 1.8, 5.4]`.
 
 ### States
-`boot → menu ⇄ playing ⇄ paused`. In `menu` the world runs in attract mode (an autopilot
-drives the selected car, no scoring). `startSession()` → `playing`. Esc toggles `paused`.
-Window blur / tab hidden auto-pauses.
+`boot → menu ⇄ playing ⇄ paused`. Ending a run opens `results`. Photo Mode is reached from `paused` and returns there. The showroom renders in the three menus that display a car. Esc pauses or resumes driving and closes Photo Mode. Window blur or hiding the tab pauses a run.
 
 ---
 
@@ -137,9 +132,7 @@ asphalt reflections), dynamic rain (on/off every 45–110 s) with wetness ramp
 (asphalt roughness/reflection), wet light streaks under the car's lights, tunnel lighting
 and a "passing light" that pulses with lamp spacing, controlled bloom (threshold 0.92).
 
-**Vehicles**: 4 archetypes, data-driven (`VehicleDefs.ts`): Kaze GT‑R34X (tuner),
-Hachi S‑Touge (drift), Volante R12 (supercar), Ironclad 69 SS (muscle) — distinct silhouettes
-and handling. 4 traffic body types (sedan, kei, van, SUV). Optional GLB bodies with fallback.
+**Vehicles**: eight playable cars across four archetypes, data-driven in `VehicleDefs.ts`, plus four traffic body types (sedan, kei, van, SUV). Optional GLB bodies have a procedural fallback.
 
 **Customization** (`Customization.ts`): primary/secondary colour, finishes (gloss, metallic,
 matte, pearl), 5 wheel designs, wheel colour, spoilers (none, ducktail, wing, GT wing),
@@ -163,11 +156,7 @@ collision flash in the HUD.
 **Audio** (foundation): synthesized engine (pitch from RPM, character per archetype),
 tyre screech, wind, nitro hiss, impact/landing thumps, near-miss whoosh, UI blips.
 
-**UI (temporary)**: HUD with speed gauge, gear, RPM arc, nitro bar, score, distance,
-environment, weather, drift counter + multiplier, popups, environment toasts, debug overlay
-(` or F3). Title menu (car select with stat bars, paint/underglow swatches, best stats).
-Pause menu (resume/restart/main menu, quality, adaptive res, shake, volume, units,
-key remapping).
+**UI**: single-click Quick Drive from the main menu, a visual seven-mode selector, live 3D garage and dealership, career overview and achievements, challenges, and settings. HUD instruments sit outside the driving line. The HUD also shows timed objectives, race position, a starting-light countdown, and drift and combo feedback. Backquote or F3 toggles the debug readout.
 
 **Performance**: instanced props, shared materials, pooled chunks/particles/skids/traffic,
 frustum culling (bounding spheres per chunk mesh), far-chunk detail reduction, single
@@ -216,7 +205,7 @@ Payloads are typed. Subscribe with `engine.events.on(name, fn)` (returns an unsu
 ```
 src/
   main.ts                 boot
-  style.css               temporary UI styles
+  style.css               shared typography, controls and loading styles
   core/   EventBus, Renderer, Settings (presets), rng (seeded RNG/noise/math)
   input/  InputManager
   game/   Game (loop/state/engine), EngineAPI (contract), Scoring
@@ -230,9 +219,10 @@ src/
   traffic/ TrafficManager
   effects/ Particles, Effects
   audio/  AudioEngine
-  ui/     Hud, Menus           (temporary — replace in Phase 2)
+  ui/     Menus, MenuScreens, GarageStudio, Hud, shared presentation and screen styles
   persistence/ Storage
-public/models/                 bundled GLB models go here (currently none)
+public/previews/               seven local WebP captures used by the mode selector
+public/models/                 optional bundled GLB models (currently none)
 .github/workflows/deploy.yml   GitHub Pages
 ```
 
@@ -253,14 +243,11 @@ public/models/                 bundled GLB models go here (currently none)
 - Mobile/touch controls are not implemented.
 - In-browser testing is done (Chrome, Apple Silicon). See `DEVELOPMENT_PROGRESS.md`. Handling
   numbers come from scripted drives; hands-on keyboard playtesting is still recommended.
-- There is no interactive tutorial yet; the title screen shows a controls card and the HUD
-  shows a one-line key reminder.
+- There is no interactive tutorial yet. Settings lists keyboard and controller controls.
 
-## 7. Remaining work (Phase 2)
-Garage UI (all customization APIs exist), progression/economy, events & races (use
-`TrafficManager.agents`/`RoadAgent` for AI opponents with their own target speed/lane
-policy), opponents/police, HUD redesign, menus/front-end, music + sample-based audio,
-achievements, photo mode, leaderboards (local), tutorial, touch controls, licensed GLB cars.
+## 7. Remaining work
+
+Music and sample-based audio, leaderboards, a tutorial, touch driving controls, and licensed GLB cars remain outside this delivery.
 
 ## 8. How Codex should integrate
 1. Treat `MidnightEngine` + `engine.events` as the only API. If you need something new,
@@ -276,7 +263,7 @@ achievements, photo mode, leaderboards (local), tutorial, touch controls, licens
 ## 9. Asset licensing
 All visuals are generated at runtime in code: canvas textures (`world/Textures.ts`),
 procedural geometry and GLSL shaders. Audio is synthesized with Web Audio. **No third-party
-art, audio, fonts or models are bundled.** Libraries: three.js (MIT), Rapier
+art, audio, fonts or models are bundled.** Mode previews were captured from the game. Libraries: three.js (MIT), Rapier
 (`@dimforge/rapier3d-compat`, Apache-2.0), Vite (MIT), TypeScript (Apache-2.0).
 If GLB models are added, place them in `public/models/`, record source + licence in
 `src/assets/README.md` and in the `license` field of the `VehicleDef.model`.
@@ -352,49 +339,16 @@ working and needs no external assets.
 **Test hooks (dev only).** `window.midnight.autopilot`, `autoNitro` and `autoHandbrake` drive
 the car for automated screenshots and tests. They are off by default.
 
-## 11. Next: UI/UX overhaul (Codex)
+## 11. UI/UX overhaul
 
-The engine, cars, handling, camera and effects are done for this phase. The UI layer is the
-remaining work. What Codex needs to know:
+- **Main menu and showroom.** Drive Now starts Endless Drive. Modes opens the complete event selector. The showroom uses the same car model as gameplay, with a graphite studio, directional lighting and camera movement. The garage and dealership support drag, wheel zoom, keyboard orbit, view buttons and reset. The engine skips showroom rendering behind the other menus.
+- **Garage.** Choose from Paint, Wheels, Body, Graphics, Lights and Tuning. Each gets its own framing. Changing the front bumper or spoiler shows the relevant end of the vehicle. Appearance edits are live drafts for each owned car. Undo and Reset operate on the draft, and Equip Look writes the chosen appearance through the existing save system. Drafts last until the page reloads or another save is imported. A run always uses the equipped appearance. Performance upgrades are purchased separately and the price and performance change appear before confirmation.
+- **Dealership.** Browse all eight vehicles, see price, ownership and level requirements, and compare their ratings against the equipped car. Purchase adds a car to the collection. Equip selects it for driving.
+- **Modes and runs.** `RUN_MODES` still defines Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run, Zen Drive and Custom Run. Custom Run passes environment, traffic and weather through `SessionOptions`. The HUD follows the existing simulation and scoring events. Pause, results, and Photo Mode share the menu styling. Photo Mode hides speed streaks and exports the scene as a PNG.
+- **Settings.** Grip, Balanced and Drift use `HANDLING_MODES` and `HANDLING_LABELS`. Camera distance ranges from 0.8× to 1.3×. The default keys remain Arrows, E, Shift, Space, C, V, R and Esc. Graphics, audio, reduced motion, remapping, and JSON import and export remain available.
 
-**Keep (do not change behaviour):**
-- **Controls, exactly as they are:** Arrows drive/steer, E nitro, Shift drift, Space jump,
-  C camera, V look behind, R reset, Esc pause. No WASD defaults. Remapping stays in Settings.
-- **All 7 modes:** Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run,
-  Zen Drive and Custom Run. Their definitions are in `src/game/Run.ts` (`RUN_MODES`).
-  Custom Run passes `biome`, `trafficDensity` and `rain` in `SessionOptions`
-  (see `Menus.start`).
-- **Every customization option** (`src/vehicles/Customization.ts`). The garage preview and
-  gameplay use the same `VehicleVisual`, so `engine.applyCustomization()` updates both.
+### Code and verification
 
-**New settings the new UI must expose** (both are in `UserSettings`, saved via `Storage`):
-- `handling`: `'grip' | 'balanced' | 'drift'`. Use `HANDLING_MODES` and `HANDLING_LABELS`
-  from `src/core/Settings.ts`, not from physics. Currently in Settings → Handling.
-- `cameraDistance`: a number from 0.8 to 1.3 (default 1). Currently a range slider in Settings.
-- Apply both with `engine.updateSettings(...)`. `Game.applyPresentation` pushes them to
-  the physics and the camera.
-
-**Files Codex owns:** `src/ui/Hud.ts`, `src/ui/Menus.ts`, `src/style.css`. Replace them
-freely, keeping the boot order in `main.ts`. Use only `MidnightEngine` and `engine.events`
-(§4). If the UI needs something new (for example per-preset stat previews), add it to
-`EngineAPI.ts` and implement it in `Game.ts`.
-
-**Showroom hooks for the garage UI:**
-- `previewVehicle(id)`: works only in the `menu` state.
-- `orbitShowroom(yaw, pitch, zoom)`.
-- Visual quality per car is about 22k triangles. The body generator runs once per car and
-  is cached; switching customization rebuilds only the affected parts.
-
-**Testing tips:**
-- `window.midnight` is the Game. Set `.autopilot = true` for hands-free driving, and
-  `.autoNitro` / `.autoHandbrake` to test nitro and drift visuals.
-- Scripted runs **earn real credits** in the local save. Back up the
-  `midnight-unlimited:save` localStorage key first and restore it afterwards.
-- Run `npm run build` before every commit. Don't merge to `main` or deploy without the
-  owner's approval.
-
-**Ideas worth considering (not started):**
-- A short handling-preset explainer when a player first drifts.
-- A HUD cue for drift recovery.
-- A camera-distance preview in Settings.
-
+- `Menus.ts` handles navigation, confirmations and engine calls. `MenuScreens.ts` and `Presentation.ts` render the shared screen elements. `GarageStudio.ts` owns appearance drafts and their undo history. `Hud.ts` updates the driving readouts and subscribes to gameplay events.
+- `MidnightEngine.setShowroomView`, `previewCustomization` and `clearCustomizationPreview` expose presentation to UI code. The garage stage is drawn by the existing renderer. Committed customization still uses `applyCustomization` and the existing save format.
+- Run `npm run build` for TypeScript and the production bundle. The built assets use `/midnight-unlimited/` for GitHub Pages. Use a fresh browser profile for screenshot runs, purchases and save import tests. See `DEVELOPMENT_PROGRESS.md` for the latest verification and screenshot location.

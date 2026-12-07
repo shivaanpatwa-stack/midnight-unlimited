@@ -39,3 +39,19 @@ The showroom and roads use original procedural assets. Controller mapping was ve
 - Handling was measured with scripted turns. Normal-driving slip is 2.5–5° across presets with no unintended drift (v1.0: 30–47°). A Shift drift ends 0.37 s (Grip) or 0.54 s (Balanced) after release.
 - Before and after screenshots were compared for the garage (Hachi, Volante, Ironclad, Ion) and gameplay, including rain and nitro.
 
+
+## v1.1 UI/UX overhaul (local on `v1.1-overhaul`)
+
+- Rebuilt the main menu around the live vehicle. Drive Now opens Endless Drive immediately. The seven-mode selector uses original in-game previews and exposes Custom Run’s environment, weather and traffic.
+- Rebuilt the garage as a customization studio with part-specific shots, orbit and zoom, paint swatches, illustrated wheel choices, and live appearance drafts with Undo, Reset and Equip Look. Tuning previews the effect and price of each upgrade before confirmation.
+- Redesigned the eight-car dealership, career, achievements, challenges, settings, pause, Photo Mode, results and loading sequence. The HUD shows speed, gear, RPM, nitro, drift chains, event progress and starting lights.
+- Preserved default keyboard controls, handling presets, the camera distance slider, the gameplay models and effects, the existing save format and the GitHub Pages base path.
+
+### Verification
+
+- `npm run build` passed, and all seven preview assets loaded from a local copy of the GitHub Pages production path `/midnight-unlimited/`. The browser suite reported no console errors.
+- In separate Chrome profiles, drove all seven modes and reached results in all four timed events. Checked Custom Run’s chosen weather, route and traffic, and verified that Zen Drive leaves traffic and payouts disabled. Launched all four challenges and verified the six achievement entries.
+- Exercised keyboard driving, boost, drift input, jump, camera, look behind, reset and pause. Checked remapping, handling, camera distance and the other settings controls. Verified PNG and JSON downloads, legacy save import and persistence after reload.
+- Exercised every appearance choice, draft preview and save isolation, undo, reset and equip. Verified all vehicle purchases, level and credit restrictions, comparison, and all 12 upgrade tiers. Checked orbit, zoom, and key layouts at 375 px.
+- Apple Silicon Chrome at 1280 × 720 on Medium measured a 60 FPS median with a 16.8 ms 95th-percentile frame time in both the garage and a rainy city run. Settings drew zero hidden showroom frames.
+- Before-and-after screenshots are stored in `~/Downloads/Midnight Unlimited UI Review/`. The `before/` and `after/` folders contain 19 matching PNGs each, including a 375 px garage view.

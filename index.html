@@ -3,13 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0c0d0f" />
+    <meta name="theme-color" content="#0a090c" />
     <meta name="description" content="MIDNIGHT // UNLIMITED — an endless night racing game in your browser." />
     <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" />
     <title>MIDNIGHT // UNLIMITED</title>
   </head>
   <body>
     <div id="app"></div>
+    <div class="loading" role="status" aria-live="polite">
+      <div class="loading-inner">
+        <i class="loading-mark" aria-hidden="true"></i>
+        <strong>MIDNIGHT<span>UNLIMITED</span></strong>
+        <div class="loading-track" aria-hidden="true"><i></i></div>
+        <span class="micro" data-boot-status>Starting game</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

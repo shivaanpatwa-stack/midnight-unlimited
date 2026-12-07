@@ -1,14 +1,23 @@
 import type { MidnightEngine } from '../game/EngineAPI';
 import { RUN_MODES } from '../game/Run';
+import { icon } from './Presentation';
+import './Hud.css';
+
+const RPM_SEGMENTS = 22;
 
 export class Hud {
+  private readonly engine: MidnightEngine;
   readonly root = document.createElement('div');
-  private cache = new Map<string, string>();
-  private nodes: Record<string, HTMLElement> = {};
+  private readonly nodes: Record<string, HTMLElement> = {};
+  private readonly rpm: NodeListOf<HTMLElement>;
+  private readonly drift: HTMLElement;
+  private readonly countdown: HTMLElement;
+  private readonly objective: HTMLElement;
+  private readonly cache = new Map<string, string>();
   private timer = 0;
   private go = 0;
   private debug = false;
-  private engine: MidnightEngine;
+  private motion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(engine: MidnightEngine, parent: HTMLElement) {
     this.engine = engine;
@@ -17,29 +26,38 @@ export class Hud {
     this.root.innerHTML = `
       <div class="hud-route"><span class="micro" data-read="mode"></span><strong data-read="route"></strong><span class="micro" data-read="conditions"></span></div>
       <div class="hud-score"><span class="micro">Score</span><strong data-read="score"></strong><span class="micro" data-read="distance"></span></div>
-      <div class="hud-objective"><strong data-read="objective"></strong><div class="objective-track"><i data-read="progress"></i></div></div>
-      <div class="countdown" data-read="countdown"></div>
-      <div class="hud-popups"></div>
-      <div class="hud-drift" data-read="drift"></div>
-      <div class="hud-speed"><div class="rpm"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="speed-row"><strong data-read="speed">000</strong><div><span class="micro" data-read="unit">KM/H</span><b data-read="gear">N</b></div></div>
-        <div class="hud-nitro"><span class="micro">Nitro</span><div class="nitro-track"><i data-read="nitro"></i></div></div>
+      <div class="hud-objective" hidden>
+        <div class="objective-detail"><span data-read="objective-label"></span><strong data-read="objective-time"></strong></div>
+        <div class="objective-track"><i data-read="progress"></i></div>
+        <div class="objective-readout"><span data-read="objective-progress"></span><b data-read="position"></b></div>
+      </div>
+      <div class="countdown" role="status" aria-live="polite" hidden><div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div><span data-read="countdown"></span></div>
+      <div class="hud-combos"><div class="hud-drift" hidden><span class="micro">Drift chain</span><div><strong data-read="drift"></strong><b data-read="multiplier"></b></div></div><div class="hud-popups"></div></div>
+      <div class="hud-speed">
+        <div class="tach-heading"><span class="micro">Engine RPM</span><span class="micro" data-read="redline"></span></div>
+        <div class="rpm" aria-hidden="true">${'<i></i>'.repeat(RPM_SEGMENTS)}</div>
+        <div class="speed-row"><div class="speed-figure"><strong data-read="speed">0</strong><span class="micro" data-read="unit">KM/H</span></div><div class="gear-figure"><span class="micro">Gear</span><b data-read="gear">N</b></div></div>
+        <div class="hud-nitro"><span class="micro">${icon('drive')} Nitro</span><div class="nitro-track"><i data-read="nitro"></i></div><span class="micro" data-read="nitro-percent"></span></div>
       </div>
       <div class="hud-fps micro" data-read="fps"></div>
-      <pre class="hud-debug" data-read="debug"></pre>`;
+      <pre class="hud-debug" data-read="debug" hidden></pre>`;
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-read]')) this.nodes[node.dataset.read!] = node;
+    this.rpm = this.root.querySelectorAll('.rpm i');
+    this.drift = this.root.querySelector('.hud-drift')!;
+    this.countdown = this.root.querySelector('.countdown')!;
+    this.objective = this.root.querySelector('.hud-objective')!;
     parent.append(this.root);
     engine.events.on('session:start', () => {
       this.go = 0;
       this.update(1);
       this.root.querySelector('.hud-popups')!.replaceChildren();
     });
-    engine.events.on('nearMiss', (e) => this.popup(e.combo > 1 ? `Near miss ×${e.combo}` : 'Near miss', e.bonus));
-    engine.events.on('jump:land', (e) => { if (e.bonus) this.popup(`Airtime · ${e.airtime.toFixed(2)} s`, e.bonus); });
-    engine.events.on('drift:end', (e) => this.popup(e.banked ? `Drift banked ×${e.multiplier}` : 'Drift lost', e.score));
+    engine.events.on('nearMiss', (e) => this.popup('Near miss', e.bonus, e.combo));
+    engine.events.on('jump:land', (e) => { if (e.bonus) this.popup(`${e.airtime.toFixed(2)} s airtime`, e.bonus); });
+    engine.events.on('drift:end', (e) => this.popup(e.banked ? 'Drift banked' : 'Drift lost', e.banked ? e.score : 0, e.multiplier));
     engine.events.on('collision', ({ impact }) => {
-      if (impact < 9 || engine.getSettings().reducedMotion) return;
-      this.root.animate([{ boxShadow: 'inset 0 0 95px #ff403d66' }, { boxShadow: 'inset 0 0 95px transparent' }], { duration: 360 });
+      if (impact < 9 || engine.getSettings().reducedMotion || this.motion.matches) return;
+      this.root.animate([{ boxShadow: 'inset 0 0 78px #b92e494d' }, { boxShadow: 'inset 0 0 78px transparent' }], { duration: 290 });
     });
     engine.events.on('countdown:tick', ({ second }) => { if (!second) this.go = 0.7; });
     window.addEventListener('keydown', (event) => {
@@ -50,19 +68,27 @@ export class Hud {
     engine.onFrame((dt) => this.update(dt));
   }
 
-  private write(key: string, value: string): void {
-    if (this.cache.get(key) === value) return;
+  private write(key: string, value: string): boolean {
+    if (this.cache.get(key) === value) return false;
     this.cache.set(key, value);
     this.nodes[key].textContent = value;
+    return true;
   }
 
-  private popup(name: string, points: number): void {
+  private popup(name: string, points: number, multiplier = 1): void {
     const stack = this.root.querySelector('.hud-popups')!;
     const node = document.createElement('div');
-    node.textContent = points ? `${name}  +${points.toLocaleString()}` : name;
+    const label = document.createElement('span');
+    label.textContent = multiplier > 1 ? `${name} ×${multiplier}` : name;
+    node.append(label);
+    if (points) {
+      const reward = document.createElement('strong');
+      reward.textContent = `+${points.toLocaleString()}`;
+      node.append(reward);
+    }
     stack.append(node);
     while (stack.children.length > 3) stack.firstElementChild?.remove();
-    window.setTimeout(() => node.remove(), 1800);
+    window.setTimeout(() => node.remove(), 1850);
   }
 
   private update(dt: number): void {
@@ -72,43 +98,53 @@ export class Hud {
     if (!visible) return;
     this.go = Math.max(0, this.go - dt);
     this.timer += dt;
-    if (this.timer < 1 / 24) return;
+    if (this.timer < 1 / 30) return;
     this.timer = 0;
     const t = g.getTelemetry();
     const r = g.getRun();
     const settings = g.getSettings();
     const zen = r.mode === 'zen';
     this.root.classList.toggle('zen-hud', zen);
-    this.root.classList.toggle('has-target', r.goal > 0);
     this.root.classList.toggle('boosting', t.nitroActive);
     const mph = settings.units === 'mph';
-    this.write('speed', String(Math.round(t.speedKmh * (mph ? 0.621371 : 1))).padStart(3, '0'));
+    this.write('speed', String(Math.round(t.speedKmh * (mph ? 0.621371 : 1))));
     this.write('unit', mph ? 'MPH' : 'KM/H');
     this.write('gear', t.gear === -1 ? 'R' : t.speedMs < 0.5 ? 'N' : String(t.gear));
     this.write('mode', RUN_MODES[r.mode].name);
     this.write('route', t.inTunnel ? `${t.biomeName} · Tunnel` : t.biomeName);
-    this.write('conditions', t.raining ? 'RAIN / WET ROAD' : 'CLEAR');
-    this.write('distance', `${((zen ? r.progress : t.distance) / 1000).toFixed(2)} KM`);
+    this.write('conditions', t.raining ? 'Rain · wet road' : 'Clear');
+    this.write('distance', `${((zen ? r.progress : t.distance) / 1000).toFixed(2)} km`);
     this.write('score', t.score.toLocaleString());
-    this.write('drift', t.driftScore > 0 ? `${t.driftScore.toLocaleString()}  ×${t.driftMultiplier}` : '');
-    this.write('countdown', r.countdown > 0 ? String(Math.ceil(r.countdown)) : this.go > 0 ? 'GO' : '');
+    this.drift.hidden = t.driftScore <= 0;
+    this.write('drift', t.driftScore.toLocaleString());
+    if (this.write('multiplier', `×${t.driftMultiplier}`) && t.driftMultiplier > 1 && !settings.reducedMotion && !this.motion.matches) {
+      this.nodes.multiplier.animate([{ transform: 'scale(1.32)' }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
+    }
+    const countdown = r.countdown > 0 ? String(Math.ceil(r.countdown)) : this.go > 0 ? 'GO' : '';
+    this.countdown.hidden = !countdown;
+    if (this.write('countdown', countdown)) {
+      this.countdown.dataset.lights = countdown;
+      if (countdown && !settings.reducedMotion && !this.motion.matches) this.nodes.countdown.animate([{ opacity: 0.35, transform: 'scale(.83)' }, { opacity: 1, transform: 'none' }], { duration: 255, easing: 'ease-out' });
+    }
     this.write('fps', settings.showFps ? `${Math.round(t.fps)} FPS` : '');
-    const lit = String(Math.min(16, Math.round(t.rpm * 16)));
-    if (this.root.dataset.rpm !== lit) {
-      this.root.dataset.rpm = lit;
-      const segments = this.root.querySelectorAll('.rpm i');
-      for (let i = 0; i < segments.length; i++) segments[i].classList.toggle('lit', i < Number(lit));
+    const lit = Math.min(RPM_SEGMENTS, Math.round(t.rpm * RPM_SEGMENTS));
+    if (this.root.dataset.rpm !== String(lit)) {
+      this.root.dataset.rpm = String(lit);
+      for (let i = 0; i < this.rpm.length; i++) this.rpm[i].classList.toggle('lit', i < lit);
     }
-    const nitro = t.nitro.toFixed(2);
-    if (this.nodes.nitro.dataset.amount !== nitro) {
-      this.nodes.nitro.dataset.amount = nitro;
-      this.nodes.nitro.style.transform = `scaleX(${nitro})`;
-    }
-    if (r.goal > 0 && r.remaining !== null) {
-      const progress = r.mode === 'drift' ? `${Math.floor(r.progress).toLocaleString()} / ${r.goal.toLocaleString()} PTS`
-        : r.mode === 'stunt' ? `${r.progress.toFixed(1)} / ${r.goal} S AIR` : `${(r.progress / 1000).toFixed(2)} / ${r.goal / 1000} KM`;
-      const place = r.mode === 'sprint' ? ` · P${r.place}/4` : '';
-      this.write('objective', `${r.remaining.toFixed(1)} S · ${progress}${place}`);
+    this.write('redline', t.rpm > 0.88 ? 'Shift' : '');
+    const amount = Math.round(t.nitro * 100);
+    if (this.write('nitro-percent', `${amount}%`)) this.nodes.nitro.style.transform = `scaleX(${amount / 100})`;
+    const showObjective = r.goal > 0 && r.remaining !== null;
+    this.objective.hidden = !showObjective;
+    if (showObjective) {
+      const label = r.mode === 'drift' ? 'Bank drift points' : r.mode === 'stunt' ? 'Land jumps' : r.mode === 'sprint' ? 'Reach the finish' : 'Beat the clock';
+      const progress = r.mode === 'drift' ? `${Math.floor(r.progress).toLocaleString()} / ${r.goal.toLocaleString()} pts`
+        : r.mode === 'stunt' ? `${r.progress.toFixed(1)} / ${r.goal} s airtime` : `${(r.progress / 1000).toFixed(2)} / ${r.goal / 1000} km`;
+      this.write('objective-label', label);
+      this.write('objective-progress', progress);
+      this.write('position', r.mode === 'sprint' ? `P${r.place} / 4` : '');
+      this.write('objective-time', `${r.remaining!.toFixed(1)} s`);
       this.nodes.progress.style.transform = `scaleX(${Math.min(1, r.progress / r.goal)})`;
     }
     this.nodes.debug.hidden = !this.debug;

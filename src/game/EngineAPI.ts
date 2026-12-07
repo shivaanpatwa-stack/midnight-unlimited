@@ -78,6 +78,8 @@ export interface PhotoSettings {
   fov: number;
 }
 
+export type ShowroomView = 'home' | 'paint' | 'wheels' | 'body' | 'front' | 'graphics' | 'lights' | 'tuning' | 'dealer' | 'hidden';
+
 export interface MidnightEngine {
   readonly events: EventBus;
   readonly input: InputManager;
@@ -102,6 +104,10 @@ export interface MidnightEngine {
   getVehicles(): readonly VehicleDef[];
   getVehicleId(): string;
   previewVehicle(id: string): void;
+  setShowroomView(view: ShowroomView): void;
+  /** Appearance preview is transient and only applies to the car in the showroom. */
+  previewCustomization(config: CustomizationConfig): void;
+  clearCustomizationPreview(): void;
   orbitShowroom(yaw: number, pitch: number, zoom?: number): void;
   resetShowroomView(): void;
   buyVehicle(id: string): boolean;

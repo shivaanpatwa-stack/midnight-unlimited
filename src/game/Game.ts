@@ -24,7 +24,7 @@ import { Scoring } from './Scoring';
 import { GarageStage } from './GarageStage';
 import { CHALLENGES, careerLevel, upgradePrice } from './Career';
 import { newRun, RUN_LIMITS, RUN_MODES, type RunMode, type RunResult } from './Run';
-import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings } from './EngineAPI';
+import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings, ShowroomView } from './EngineAPI';
 import { Road, LANES, CHUNK_LENGTH, type RoadPoint } from '../world/Road';
 import { BIOMES, makeBlend, type BiomeId } from '../world/Biomes';
 import { ChunkManager } from '../world/ChunkManager';
@@ -57,6 +57,10 @@ export class Game implements MidnightEngine {
   readonly audio = new AudioEngine();
   readonly scoring: Scoring;
   private readonly garage: GarageStage;
+  private showroomView: ShowroomView = 'home';
+  private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  private showroomVehicleId = '';
+  private customizationPreviewId: string | null = null;
   private readonly photoCamera = new THREE.PerspectiveCamera(42, 1, 0.1, 2200);
   private readonly photo: PhotoSettings = { angle: 138, elevation: 15, distance: 7, fov: 42 };
   private readonly cameraTarget = new THREE.Vector3();
@@ -319,6 +323,7 @@ export class Game implements MidnightEngine {
   }
 
   startSession(opts: SessionOptions = {}): void {
+    this.clearCustomizationPreview();
     this.saveStats();
     const mode = opts.mode && Object.hasOwn(RUN_MODES, opts.mode)
       ? opts.mode : 'endless';
@@ -402,7 +407,7 @@ export class Game implements MidnightEngine {
   toMenu(): void {
     this.saveStats();
     this.effects.hideCarEffects();
-    this.garage.show(this.getVisual(this.vehicleId));
+    this.showVehicle(this.vehicleId);
     this.setState('menu');
   }
 
@@ -457,7 +462,31 @@ export class Game implements MidnightEngine {
 
   previewVehicle(id: string): void {
     if (this._state !== 'menu' || !VEHICLES.some((car) => car.id === id)) return;
-    this.garage.show(this.getVisual(id));
+    this.showVehicle(id);
+  }
+
+  private showVehicle(id: string): void {
+    if (this.showroomVehicleId !== id) this.clearCustomizationPreview();
+    this.showroomVehicleId = id;
+    this.garage.show(this.getVisual(id), getVehicleDef(id).body);
+  }
+
+  setShowroomView(view: ShowroomView): void {
+    this.showroomView = view;
+    if (view !== 'hidden') this.garage.setView(view);
+  }
+
+  previewCustomization(config: CustomizationConfig): void {
+    if (this._state !== 'menu' || !this.storage.data.career.owned.includes(this.showroomVehicleId)) return;
+    this.customizationPreviewId = this.showroomVehicleId;
+    this.getVisual(this.showroomVehicleId).applyCustomization(config);
+  }
+
+  clearCustomizationPreview(): void {
+    const id = this.customizationPreviewId;
+    if (!id) return;
+    this.customizationPreviewId = null;
+    this.visuals.get(id)?.applyCustomization(this.getCustomization(id));
   }
 
   orbitShowroom(yaw: number, pitch: number, zoom = 0): void {
@@ -525,7 +554,7 @@ export class Game implements MidnightEngine {
     this.storage.data.selectedVehicle = def.id;
     this.storage.save();
     this.createPlayer(def.id);
-    if (this._state === 'menu') this.garage.show(this.visual);
+    if (this._state === 'menu') this.showVehicle(id);
     this.events.emit('vehicle:change', { vehicleId: def.id });
   }
 
@@ -615,13 +644,14 @@ export class Game implements MidnightEngine {
 
   importSave(raw: string): void {
     if (this._state !== 'menu') throw new Error('Return to the garage before importing a save.');
+    this.clearCustomizationPreview();
     this.storage.import(raw);
     this.input.loadBindings(this.storage.data.bindings, this.storage.data.bindingsVersion);
     this.applyPresentation(this.storage.data.settings);
     for (const [id, visual] of this.visuals) visual.applyCustomization(this.getCustomization(id));
     this.vehicleId = this.storage.data.selectedVehicle;
     this.createPlayer(this.vehicleId);
-    this.garage.show(this.visual);
+    this.showVehicle(this.vehicleId);
     this.events.emit('career:change', {});
   }
 
@@ -735,10 +765,10 @@ export class Game implements MidnightEngine {
       if (steps === MAX_STEPS) this.acc = 0; // drop time rather than spiral
     }
     const alpha = simulate ? this.acc / STEP : 1;
-    if (this._state === 'menu' || this._state === 'playing') this.renderer.adapt(dtReal);
+    if (simulate || (state === 'menu' && this.showroomView !== 'hidden')) this.renderer.adapt(dtReal);
     if (state === 'menu') {
       const settings = this.storage.data.settings;
-      this.garage.render(this.renderer, dtReal, settings.reducedMotion, settings.reflections);
+      if (this.showroomView !== 'hidden' && !document.hidden) this.garage.render(this.renderer, dtReal, settings.reducedMotion || this.reduceMotion.matches, settings.reflections);
     } else if (simulate || this.needsRender) {
       this.needsRender = false;
       this.renderFrame(this._state === 'playing' ? dtReal : 0, dtReal, this._state === 'results' ? 1 : alpha);
@@ -1034,7 +1064,7 @@ export class Game implements MidnightEngine {
     }
     this.scene.environmentIntensity = this.storage.data.settings.reflections ? 0.76 : 0;
     this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.rainIntensity);
-    this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, this.rig.reducedMotion);
+    this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, this.rig.reducedMotion || this._state === 'photo');
     this.renderer.setBloomStrength(0.28 + (p.nitroActive ? 0.05 : 0) + this.tunnelBlend * 0.03);
 
     // ---- audio ----

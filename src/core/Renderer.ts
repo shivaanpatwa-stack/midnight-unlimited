@@ -80,16 +80,16 @@ export class Renderer {
 
   buildStudioEnvironment(): THREE.Texture {
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x202632);
+    scene.background = new THREE.Color(0x191b24);
     const panel = (w: number, h: number, x: number, y: number, z: number, rx: number, ry: number, color: THREE.Color) => {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
       mesh.position.set(x, y, z);
       mesh.rotation.set(rx, ry, 0);
       scene.add(mesh);
     };
-    for (const z of [-6, -2, 2, 6]) panel(12, 0.6, 0, 5, z, Math.PI / 2, 0, new THREE.Color(4.3, 4.8, 5.5));
-    panel(12, 2.5, -8, 3.2, 0, 0, Math.PI / 2, new THREE.Color(1.5, 2.2, 3.2));
-    panel(10, 1.5, 8, 2, 0, 0, Math.PI / 2, new THREE.Color(4.2, 2.7, 1.5));
+    for (const z of [-6, -2, 2, 6]) panel(13, 1.06, 0, 5, z, Math.PI / 2, 0, new THREE.Color(2.35, 2.45, 2.7));
+    panel(12, 2.5, -8, 3.2, 0, 0, Math.PI / 2, new THREE.Color(0.98, 1.12, 1.46));
+    panel(10, 1.5, 8, 2, 0, 0, Math.PI / 2, new THREE.Color(2.1, 1.22, 1.36));
     return this.bakeEnvironment(scene);
   }
 

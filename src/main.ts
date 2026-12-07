@@ -1,4 +1,4 @@
-/** Boot physics before mounting the game and its dashboard. */
+/** Boot physics before mounting the game and its interface. */
 import './style.css';
 import { initPhysics } from './physics/PhysicsWorld';
 import { Game } from './game/Game';
@@ -7,23 +7,26 @@ import { Menus } from './ui/Menus';
 
 async function boot(): Promise<void> {
   const app = document.getElementById('app')!;
-  const loading = document.createElement('div');
-  loading.className = 'loading';
-  loading.textContent = 'MIDNIGHT // UNLIMITED';
-  document.body.appendChild(loading);
+  const loading = document.querySelector<HTMLElement>('.loading')!;
+  const status = loading.querySelector<HTMLElement>('[data-boot-status]')!;
   try {
     await initPhysics();
+    status.textContent = 'Preparing showroom';
     const game = new Game(app);
     new Hud(game, app);
     new Menus(game, app);
     game.toMenu();
     game.start();
-    requestAnimationFrame(() => loading.classList.add('done'));
-    setTimeout(() => loading.remove(), 1000);
+    requestAnimationFrame(() => {
+      loading.classList.add('done');
+      app.classList.add('game-ready');
+      loading.inert = true;
+      window.setTimeout(() => loading.remove(), 470);
+    });
   } catch (e) {
     console.error(e);
     loading.classList.add('error');
-    loading.textContent = 'Could not start the game. This browser may not support WebGL or WebAssembly. ' + String(e);
+    status.textContent = 'Could not start the game. Reload or try a browser with WebGL and WebAssembly enabled.';
   }
 }
 
