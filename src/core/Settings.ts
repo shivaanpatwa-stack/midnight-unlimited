@@ -1,0 +1,84 @@
+/** Graphics presets and runtime settings. */
+
+export type QualityLevel = 'low' | 'medium' | 'high';
+
+export interface GraphicsPreset {
+  /** Max device pixel ratio used by the adaptive resolution system. */
+  maxPixelRatio: number;
+  minPixelRatio: number;
+  shadows: boolean;
+  shadowMapSize: number;
+  bloom: boolean;
+  /** Number of chunks kept ahead of the player. */
+  chunksAhead: number;
+  /** Prop density multiplier (buildings, trees, lights). */
+  propDensity: number;
+  maxParticles: number;
+  maxSkidSegments: number;
+  rainDrops: number;
+  trafficCount: number;
+  antialias: boolean;
+}
+
+export const GRAPHICS_PRESETS: Record<QualityLevel, GraphicsPreset> = {
+  low: {
+    maxPixelRatio: 1,
+    minPixelRatio: 0.6,
+    shadows: false,
+    shadowMapSize: 512,
+    bloom: false,
+    chunksAhead: 5,
+    propDensity: 0.55,
+    maxParticles: 600,
+    maxSkidSegments: 600,
+    rainDrops: 1500,
+    trafficCount: 12,
+    antialias: false,
+  },
+  medium: {
+    maxPixelRatio: 1.5,
+    minPixelRatio: 0.75,
+    shadows: true,
+    shadowMapSize: 1024,
+    bloom: true,
+    chunksAhead: 7,
+    propDensity: 0.8,
+    maxParticles: 1200,
+    maxSkidSegments: 1200,
+    rainDrops: 3000,
+    trafficCount: 18,
+    antialias: false,
+  },
+  high: {
+    maxPixelRatio: 2,
+    minPixelRatio: 0.85,
+    shadows: true,
+    shadowMapSize: 2048,
+    bloom: true,
+    chunksAhead: 9,
+    propDensity: 1,
+    maxParticles: 2000,
+    maxSkidSegments: 2000,
+    rainDrops: 5000,
+    trafficCount: 24,
+    antialias: true,
+  },
+};
+
+export interface UserSettings {
+  quality: QualityLevel;
+  adaptiveResolution: boolean;
+  cameraShake: number; // 0..1
+  masterVolume: number; // 0..1
+  showFps: boolean;
+  units: 'kmh' | 'mph';
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  quality: 'high',
+  adaptiveResolution: true,
+  cameraShake: 0.7,
+  masterVolume: 0.6,
+  showFps: false,
+  units: 'kmh',
+};

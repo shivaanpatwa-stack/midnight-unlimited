@@ -1,0 +1,268 @@
+/**
+ * Action-based input. Gameplay code reads actions/axes, never raw keys, so
+ * keys can be remapped and gamepads plugged in without touching gameplay.
+ */
+
+export type Action =
+  | 'accelerate'
+  | 'brake'
+  | 'steerLeft'
+  | 'steerRight'
+  | 'handbrake'
+  | 'nitro'
+  | 'jump'
+  | 'camera'
+  | 'reset'
+  | 'pause'
+  | 'lookBack';
+
+export const ACTIONS: Action[] = [
+  'accelerate', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'nitro',
+  'jump', 'camera', 'reset', 'pause', 'lookBack',
+];
+
+/** KeyboardEvent.code values. Arrow-key driving layout (bindings version 2). */
+export const DEFAULT_BINDINGS: Record<Action, string[]> = {
+  accelerate: ['ArrowUp'],
+  brake: ['ArrowDown'],
+  steerLeft: ['ArrowLeft'],
+  steerRight: ['ArrowRight'],
+  handbrake: ['ShiftLeft', 'ShiftRight'],
+  nitro: ['KeyE'],
+  jump: ['Space'],
+  camera: ['KeyC'],
+  reset: ['KeyR'],
+  pause: ['Escape'],
+  lookBack: ['KeyV'],
+};
+
+/** Bump when DEFAULT_BINDINGS changes so saved copies of old defaults are upgraded. */
+export const BINDINGS_VERSION = 2;
+
+/**
+ * Previous default layouts, oldest first. A saved binding that still equals the
+ * default of the version it was saved with was never customised by the player,
+ * so it is replaced by the current default; anything else is a custom remap and kept.
+ */
+const LEGACY_DEFAULTS: Record<number, Record<Action, string[]>> = {
+  1: {
+    accelerate: ['KeyW', 'ArrowUp'],
+    brake: ['KeyS', 'ArrowDown'],
+    steerLeft: ['KeyA', 'ArrowLeft'],
+    steerRight: ['KeyD', 'ArrowRight'],
+    handbrake: ['Space'],
+    nitro: ['ShiftLeft', 'ShiftRight'],
+    jump: ['KeyQ'],
+    camera: ['KeyC'],
+    reset: ['KeyR'],
+    pause: ['Escape', 'KeyP'],
+    lookBack: ['KeyV'],
+  },
+};
+
+/**
+ * Turn saved bindings (any version) into a full, current binding table.
+ * Custom remaps survive; untouched old defaults become the new defaults.
+ */
+export function migrateBindings(saved: Record<string, string[]> | null | undefined, savedVersion: number): Record<Action, string[]> {
+  const out: Record<Action, string[]> = {} as Record<Action, string[]>;
+  for (const a of ACTIONS) out[a] = [...DEFAULT_BINDINGS[a]];
+  if (!saved) return out;
+  const legacy = savedVersion < BINDINGS_VERSION ? LEGACY_DEFAULTS[savedVersion] ?? LEGACY_DEFAULTS[1] : null;
+  const same = (x: string[], y: string[]) => x.length === y.length && x.every((c, i) => c === y[i]);
+  const custom: Action[] = [];
+  for (const a of ACTIONS) {
+    const list = saved[a];
+    if (!Array.isArray(list) || list.length === 0) continue;
+    if (legacy && same(list, legacy[a])) continue; // untouched old default
+    out[a] = list.filter((c) => typeof c === 'string');
+    custom.push(a);
+  }
+  // A custom key wins: strip it from any default that would otherwise share it.
+  for (const a of custom)
+    for (const code of out[a])
+      for (const b of ACTIONS) if (b !== a && !custom.includes(b)) out[b] = out[b].filter((c) => c !== code);
+  return out;
+}
+
+/** Keys whose browser default (scrolling, button activation) must be blocked while playing. */
+const BLOCK_DEFAULT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Tab']);
+
+/** Standard-mapping gamepad buttons per action. */
+const PAD_BUTTONS: Partial<Record<Action, number[]>> = {
+  handbrake: [0], // A / Cross
+  nitro: [1], // B / Circle
+  jump: [3], // Y / Triangle
+  camera: [2], // X / Square
+  reset: [8], // Back/Select
+  pause: [9], // Start
+  lookBack: [4, 5], // bumpers
+};
+
+export interface DriveInput {
+  throttle: number; // 0..1
+  brake: number; // 0..1
+  steer: number; // -1 (left) .. 1 (right)
+  handbrake: boolean;
+  nitro: boolean;
+}
+
+export class InputManager {
+  bindings: Record<Action, string[]>;
+  private keysDown = new Set<string>();
+  private pressedThisFrame = new Set<Action>();
+  private padPrev = new Map<number, boolean>();
+  private padSteer = 0;
+  private padThrottle = 0;
+  private padBrake = 0;
+  private padActions = new Set<Action>();
+  enabled = true;
+  /** When true (during gameplay), every bound key has its browser default suppressed. */
+  blockBoundKeys = true;
+  /** Smoothed keyboard steering, gives analogue feel to digital keys. */
+  private steerSmoothed = 0;
+  private listening: ((code: string) => void) | null = null;
+
+  constructor(bindings?: Record<string, string[]> | null, bindingsVersion = BINDINGS_VERSION) {
+    this.bindings = migrateBindings(bindings, bindingsVersion);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.clear);
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (this.listening) {
+      e.preventDefault();
+      const cb = this.listening;
+      this.listening = null;
+      cb(e.code);
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+    let bound = false;
+    for (const a of ACTIONS) {
+      if (!this.bindings[a].includes(e.code)) continue;
+      bound = true;
+      if (!e.repeat) this.pressedThisFrame.add(a);
+    }
+    this.keysDown.add(e.code);
+    // Stop arrows / Space scrolling the page or "clicking" a focused button, and
+    // stop any bound game key from triggering browser behaviour while driving.
+    if (this.shouldBlock(e, bound)) e.preventDefault();
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keysDown.delete(e.code);
+    if (this.shouldBlock(e, false)) e.preventDefault();
+  };
+
+  private shouldBlock(e: KeyboardEvent, bound: boolean): boolean {
+    if (e.metaKey || e.ctrlKey) return false; // never eat browser shortcuts
+    const t = e.target as HTMLElement | null;
+    const onControl = !!t && t !== document.body && t.tagName !== 'CANVAS';
+    // In menus, leave Tab/Space/arrows to focused buttons; otherwise block scrolling.
+    if (BLOCK_DEFAULT.has(e.code)) return this.blockBoundKeys || !onControl;
+    return bound && this.blockBoundKeys;
+  }
+
+  /** Release everything (window blur / focus loss). */
+  clear = () => {
+    this.keysDown.clear();
+    this.pressedThisFrame.clear();
+    this.padActions.clear();
+    this.steerSmoothed = 0;
+  };
+
+  /** Rebind an action. Replaces the primary binding (index 0) by default. */
+  rebind(action: Action, code: string, slot = 0): void {
+    for (const a of ACTIONS) this.bindings[a] = this.bindings[a].filter((c) => c !== code);
+    const list = [...this.bindings[action]];
+    list[slot] = code;
+    this.bindings[action] = list.filter(Boolean);
+  }
+
+  /** Capture the next key press (for a remapping UI). */
+  captureNextKey(cb: (code: string) => void): void {
+    this.listening = cb;
+  }
+
+  resetBindings(): void {
+    this.bindings = migrateBindings(null, BINDINGS_VERSION);
+  }
+
+  isDown(action: Action): boolean {
+    if (!this.enabled) return false;
+    if (this.padActions.has(action)) return true;
+    const codes = this.bindings[action];
+    for (let i = 0; i < codes.length; i++) if (this.keysDown.has(codes[i])) return true;
+    return false;
+  }
+
+  /** True once on the frame the action was pressed. */
+  wasPressed(action: Action): boolean {
+    return this.pressedThisFrame.has(action);
+  }
+
+  /** Call once per rendered frame, before reading input. */
+  poll(dt: number): void {
+    this.pollGamepad();
+    const target = (this.isDown('steerRight') ? 1 : 0) - (this.isDown('steerLeft') ? 1 : 0);
+    // Faster return to centre than turn-in feels more responsive.
+    const rate = target === 0 || Math.sign(target) !== Math.sign(this.steerSmoothed) ? 9 : 5.5;
+    this.steerSmoothed += (target - this.steerSmoothed) * (1 - Math.exp(-rate * dt));
+    if (Math.abs(this.steerSmoothed) < 0.001) this.steerSmoothed = 0;
+  }
+
+  /** Call at end of frame. */
+  endFrame(): void {
+    this.pressedThisFrame.clear();
+  }
+
+  getDriveInput(out: DriveInput): DriveInput {
+    const kbThrottle = this.isDown('accelerate') ? 1 : 0;
+    const kbBrake = this.isDown('brake') ? 1 : 0;
+    out.throttle = Math.max(kbThrottle, this.padThrottle);
+    out.brake = Math.max(kbBrake, this.padBrake);
+    out.steer = Math.abs(this.padSteer) > Math.abs(this.steerSmoothed) ? this.padSteer : this.steerSmoothed;
+    out.handbrake = this.isDown('handbrake');
+    out.nitro = this.isDown('nitro');
+    if (!this.enabled) {
+      out.throttle = out.brake = out.steer = 0;
+      out.handbrake = out.nitro = false;
+    }
+    return out;
+  }
+
+  private pollGamepad(): void {
+    this.padActions.clear();
+    this.padSteer = this.padThrottle = this.padBrake = 0;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      const x = pad.axes[0] ?? 0;
+      const dz = 0.12;
+      this.padSteer = Math.abs(x) < dz ? 0 : Math.sign(x) * ((Math.abs(x) - dz) / (1 - dz));
+      this.padThrottle = pad.buttons[7]?.value ?? 0; // RT
+      this.padBrake = pad.buttons[6]?.value ?? 0; // LT
+      if (pad.buttons[12]?.pressed) this.padThrottle = 1;
+      if (pad.buttons[13]?.pressed) this.padBrake = 1;
+      for (const a of ACTIONS) {
+        const btns = PAD_BUTTONS[a];
+        if (!btns) continue;
+        const down = btns.some((b) => pad.buttons[b]?.pressed);
+        if (down) this.padActions.add(a);
+        const key = pad.index * 100 + ACTIONS.indexOf(a);
+        if (down && !this.padPrev.get(key)) this.pressedThisFrame.add(a);
+        this.padPrev.set(key, down);
+      }
+      break; // first connected pad only
+    }
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.clear);
+  }
+}

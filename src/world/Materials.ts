@@ -1,0 +1,194 @@
+/**
+ * Shared world materials. Created once per renderer and reused by every chunk
+ * (keeps shader programs and GPU state changes to a minimum).
+ */
+import * as THREE from 'three';
+import { glowTexture, neonAtlas, roadRoughnessTexture, roadTexture, gantrySignTexture } from './Textures';
+
+export interface WorldMaterials {
+  road: THREE.MeshStandardMaterial;
+  barrier: THREE.MeshStandardMaterial;
+  terrain: THREE.MeshStandardMaterial;
+  base: THREE.MeshStandardMaterial;
+  tunnel: THREE.MeshStandardMaterial;
+  tunnelLights: THREE.MeshBasicMaterial;
+  pole: THREE.MeshStandardMaterial;
+  lampHead: THREE.MeshBasicMaterial;
+  lightPool: THREE.MeshBasicMaterial;
+  building: THREE.ShaderMaterial;
+  neon: THREE.ShaderMaterial;
+  tree: THREE.MeshStandardMaterial;
+  pillar: THREE.MeshStandardMaterial;
+  tank: THREE.MeshStandardMaterial;
+  ramp: THREE.MeshStandardMaterial;
+  rampLights: THREE.MeshBasicMaterial;
+  gantry: THREE.MeshStandardMaterial;
+  gantrySign: THREE.MeshStandardMaterial;
+  water: THREE.MeshStandardMaterial;
+  /** Set each frame (seconds). */
+  setTime(t: number): void;
+  /** 0 dry .. 1 soaked. */
+  setWetness(w: number): void;
+}
+
+const buildingVert = /* glsl */ `
+attribute float aSeed;
+varying vec3 vLocal;
+varying vec3 vN;
+varying float vSeed;
+#include <common>
+#include <fog_pars_vertex>
+void main() {
+  vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  vLocal = position * sc;
+  vN = normal;
+  vSeed = aSeed;
+  vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+
+const buildingFrag = /* glsl */ `
+uniform vec3 uWinA;
+uniform vec3 uWinB;
+uniform float uTime;
+varying vec3 vLocal;
+varying vec3 vN;
+varying float vSeed;
+#include <common>
+#include <fog_pars_fragment>
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + vSeed * 17.13) * 43758.5453); }
+void main() {
+  float tone = 0.65 + 0.35 * fract(vSeed * 3.71);
+  vec3 col = vec3(0.022, 0.024, 0.036) * tone;
+  if (abs(vN.y) < 0.5) {
+    vec2 uv = abs(vN.x) > 0.5 ? vec2(vLocal.z, vLocal.y) : vec2(vLocal.x, vLocal.y);
+    vec2 cell = vec2(2.6 + fract(vSeed * 7.3) * 1.6, 3.3);
+    vec2 id = floor(uv / cell);
+    vec2 f = fract(uv / cell);
+    float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.26, f.y) * step(f.y, 0.78);
+    float litRatio = 0.18 + 0.3 * fract(vSeed * 1.37);
+    float lit = step(1.0 - litRatio, h21(id)) * step(1.0, id.y);
+    // a few windows slowly switch on/off
+    lit *= step(0.04, fract(h21(id + 11.0) + uTime * 0.002));
+    vec3 wc = mix(uWinA, uWinB, step(0.72, h21(id + 7.0)));
+    col += win * (lit * wc * (0.35 + 0.9 * h21(id + 3.0)) + (1.0 - lit) * vec3(0.012, 0.016, 0.03));
+    // floor separation bands
+    col += vec3(0.012) * step(0.94, f.y);
+    // street spill light at the base
+    col += vec3(0.06, 0.045, 0.07) * exp(-vLocal.y * 0.22);
+  } else {
+    col *= 0.6;
+    // roof beacon
+  }
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+
+const neonVert = /* glsl */ `
+attribute float aCell;
+varying vec2 vUv;
+varying float vCell;
+#include <common>
+#include <fog_pars_vertex>
+void main() {
+  vUv = uv;
+  vCell = aCell;
+  vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+
+const neonFrag = /* glsl */ `
+uniform sampler2D uAtlas;
+uniform float uTime;
+uniform float uIntensity;
+varying vec2 vUv;
+varying float vCell;
+#include <common>
+#include <fog_pars_fragment>
+void main() {
+  float c = floor(vCell + 0.5);
+  vec2 cellOff = vec2(mod(c, 4.0), 3.0 - floor(c / 4.0)) * 0.25;
+  vec3 tex = texture2D(uAtlas, cellOff + vUv * 0.25).rgb;
+  // occasional flicker per sign
+  float fl = step(0.985, fract(sin(c * 91.7 + floor(uTime * 12.0)) * 4375.85));
+  float on = 1.0 - fl * step(0.6, fract(c * 0.37));
+  gl_FragColor = vec4(tex * uIntensity * on, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+
+export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMaterials {
+  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const road = new THREE.MeshStandardMaterial({
+    map: roadTexture(aniso),
+    roughnessMap: roadRoughnessTexture(),
+    roughness: 0.55,
+    metalness: 0.05,
+    envMapIntensity: 1.2,
+  });
+  const barrier = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+  const terrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.15 });
+  const base = new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 1, envMapIntensity: 0.1 });
+  const tunnel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, envMapIntensity: 0.4 });
+  const tunnelLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.62, 0.25).multiplyScalar(2.2) });
+  const pole = new THREE.MeshStandardMaterial({ color: 0x3a3d45, roughness: 0.5, metalness: 0.6 });
+  const lampHead = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lightPool = new THREE.MeshBasicMaterial({
+    map: glowTexture(), color: 0xffb46b, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  });
+  const fogUniforms = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
+  const building = new THREE.ShaderMaterial({
+    vertexShader: buildingVert,
+    fragmentShader: buildingFrag,
+    fog: true,
+    uniforms: {
+      ...fogUniforms,
+      uWinA: { value: new THREE.Color(1.0, 0.72, 0.42).multiplyScalar(1.3) },
+      uWinB: { value: new THREE.Color(0.55, 0.75, 1.0).multiplyScalar(1.2) },
+      uTime: { value: 0 },
+    },
+  });
+  const neon = new THREE.ShaderMaterial({
+    vertexShader: neonVert,
+    fragmentShader: neonFrag,
+    fog: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      uAtlas: { value: neonAtlas() },
+      uTime: { value: 0 },
+      uIntensity: { value: 2.2 },
+    },
+  });
+  const tree = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.1 });
+  const pillar = new THREE.MeshStandardMaterial({ color: 0x4a4b52, roughness: 0.9, envMapIntensity: 0.3 });
+  const tank = new THREE.MeshStandardMaterial({ color: 0x6a6c70, roughness: 0.5, metalness: 0.5 });
+  const ramp = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
+  const rampLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.55, 0.1).multiplyScalar(3) });
+  const gantry = new THREE.MeshStandardMaterial({ color: 0x5a5e66, roughness: 0.5, metalness: 0.7 });
+  const gantrySign = new THREE.MeshStandardMaterial({
+    map: gantrySignTexture(), emissiveMap: gantrySignTexture(), emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.6,
+  });
+  const water = new THREE.MeshStandardMaterial({ color: 0x040a14, roughness: 0.08, metalness: 0.9, envMapIntensity: 1.4 });
+
+  return {
+    road, barrier, terrain, base, tunnel, tunnelLights, pole, lampHead, lightPool, building, neon, tree, pillar, tank,
+    ramp, rampLights, gantry, gantrySign, water,
+    setTime(t: number) {
+      building.uniforms.uTime.value = t;
+      neon.uniforms.uTime.value = t;
+    },
+    setWetness(w: number) {
+      // Wet asphalt: lower roughness and stronger environment reflection.
+      road.roughness = 0.62 - 0.32 * w;
+      road.envMapIntensity = 0.9 + 1.3 * w;
+      road.color.setScalar(1 - 0.25 * w);
+    },
+  };
+}
