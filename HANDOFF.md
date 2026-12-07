@@ -285,15 +285,15 @@ The drift exit also needed slip below 0.1 for 0.22 s, so slides ran on.
 - A max-angle limiter (`maxAngle`) pulls back over-rotation while drifting.
 - Per-car handling stats are unchanged; the preset multiplies them.
 
-| Preset | Normal slip | Shift-drift end after release |
-| --- | --- | --- |
-| Grip | about 2.5–4° | about 0.37 s |
-| Balanced (default) | about 3–4.5° | about 0.54 s |
-| Drift | about 3–5° (power-over can hold a slide on throttle) | held while on throttle |
+The latest tuning increases grip during a slide, softens the initial yaw, and starts over-angle correction sooner. The Drift preset requires a larger slide for throttle alone to extend it.
 
-These were measured with scripted full-lock turns before the first wall contact. Drift angles
-differ by car: Hachi 41–48°, Kaze 26–31°, Ironclad 20–26°, Ion about 18°.
-Settings → Handling → *Handling preset* (`UserSettings.handling`). Old saves default to Balanced.
+| Preset | Average peak slip in the dry/wet tests | Recovery blend duration |
+| --- | --- | --- |
+| Grip | 22.3° (previously 26.2°) | 0.24 s |
+| Balanced (default) | 24.2° (previously 29.5°) | 0.34 s |
+| Drift | 26.1° (previously 31.3°) | 0.50 s |
+
+The comparison used the same steering inputs on all eight cars in dry and wet conditions. The normal steering traces matched the previous build, and each car could still score Shift drifts. The starting car cleared the Drift Session target with all three presets. Choose a preset in Settings → Handling. Old saves default to Balanced.
 
 **Camera (`CameraRig.ts`).**
 - Exponential damping everywhere, with a closer and lower chase framing.

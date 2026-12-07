@@ -55,3 +55,8 @@ The showroom and roads use original procedural assets. Controller mapping was ve
 - Exercised every appearance choice, draft preview and save isolation, undo, reset and equip. Verified all vehicle purchases, level and credit restrictions, comparison, and all 12 upgrade tiers. Checked orbit, zoom, and key layouts at 375 px.
 - Apple Silicon Chrome at 1280 × 720 on Medium measured a 60 FPS median with a 16.8 ms 95th-percentile frame time in both the garage and a rainy city run. Settings drew zero hidden showroom frames.
 - Before-and-after screenshots are stored in `~/Downloads/Midnight Unlimited UI Review/`. The `before/` and `after/` folders contain 19 matching PNGs each, including a 375 px garage view.
+
+## Drift tuning
+
+- Tightened Shift drift angles and shortened the recovery blend on all three presets. Balanced’s average peak angle dropped from 29.5° to 24.2° across all eight cars in dry and wet tests. Normal steering matched the previous build.
+- The starting car exceeded the 2,500-point Drift Session target on Grip, Balanced, and Drift in isolated Chrome tests. The build passed.

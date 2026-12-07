@@ -28,7 +28,7 @@ export interface HandlingPreset {
 }
 
 export const HANDLING_PRESETS: Record<HandlingMode, HandlingPreset> = {
-  grip: { gripMul: 2.6, driftGripMul: 1.35, maxLateral: 36, powerOver: 0, maxAngle: 0.62, recoverTime: 0.38, entryKick: 0.7 },
-  balanced: { gripMul: 2.1, driftGripMul: 1.0, maxLateral: 33, powerOver: 0, maxAngle: 0.88, recoverTime: 0.55, entryKick: 1 },
-  drift: { gripMul: 1.6, driftGripMul: 0.85, maxLateral: 30, powerOver: 0.34, maxAngle: 1.05, recoverTime: 0.8, entryKick: 1.2 },
+  grip: { gripMul: 2.6, driftGripMul: 1.9, maxLateral: 36, powerOver: 0, maxAngle: 0.47, recoverTime: 0.24, entryKick: 0.53 },
+  balanced: { gripMul: 2.1, driftGripMul: 1.65, maxLateral: 33, powerOver: 0, maxAngle: 0.65, recoverTime: 0.34, entryKick: 0.72 },
+  drift: { gripMul: 1.6, driftGripMul: 1.42, maxLateral: 30, powerOver: 0.49, maxAngle: 0.81, recoverTime: 0.5, entryKick: 0.95 },
 };
