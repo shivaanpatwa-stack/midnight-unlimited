@@ -1,3 +1,4 @@
+import { TIME_OF_DAY, WEATHER } from '../world/Atmosphere';
 import type { MidnightEngine } from '../game/EngineAPI';
 import { RUN_MODES } from '../game/Run';
 import { icon } from './Presentation';
@@ -13,6 +14,7 @@ export class Hud {
   private readonly drift: HTMLElement;
   private readonly countdown: HTMLElement;
   private readonly objective: HTMLElement;
+  private readonly scoreHud: HTMLElement;
   private readonly cache = new Map<string, string>();
   private timer = 0;
   private go = 0;
@@ -47,6 +49,7 @@ export class Hud {
     this.drift = this.root.querySelector('.hud-drift')!;
     this.countdown = this.root.querySelector('.countdown')!;
     this.objective = this.root.querySelector('.hud-objective')!;
+    this.scoreHud = this.root.querySelector('.hud-score')!;
     parent.append(this.root);
     engine.events.on('session:start', () => {
       this.go = 0;
@@ -96,18 +99,23 @@ export class Hud {
 
   private update(dt: number): void {
     const g = this.engine;
-    const visible = g.isHudVisible && g.state === 'playing';
-    this.root.hidden = !visible;
-    if (!visible) return;
+    if (!g.isHudVisible || g.state !== 'playing') {
+      this.root.hidden = true;
+      return;
+    }
     this.go = Math.max(0, this.go - dt);
     this.timer += dt;
     if (this.timer < 1 / 30) return;
     this.timer = 0;
+    const settings = g.getSettings();
+    this.root.hidden = settings.hudMode === 'off';
+    if (this.root.hidden) return;
     const t = g.getTelemetry();
     const r = g.getRun();
-    const settings = g.getSettings();
     const zen = r.mode === 'zen';
     this.root.classList.toggle('zen-hud', zen);
+    this.root.classList.toggle('minimal-hud', settings.hudMode === 'minimal');
+    this.scoreHud.hidden = settings.hudMode === 'minimal' || r.objective !== null || zen || r.mode === 'sprint' || r.mode === 'time';
     this.root.classList.toggle('boosting', t.nitroActive);
     this.root.classList.toggle('no-speedfx', !settings.speedEffects);
     const mph = settings.units === 'mph';
@@ -116,7 +124,7 @@ export class Hud {
     this.write('gear', t.gear === -1 ? 'R' : t.speedMs < 0.5 && !t.manualGearbox ? 'N' : `${t.manualGearbox ? 'M' : ''}${t.gear}`);
     this.write('mode', RUN_MODES[r.mode].name);
     this.write('route', t.inTunnel ? `${t.biomeName} · Tunnel` : t.biomeName);
-    this.write('conditions', t.raining ? 'Rain · wet road' : 'Clear');
+    this.write('conditions', `${WEATHER[t.weather]} · ${TIME_OF_DAY[t.timeOfDay]}`);
     this.write('distance', `${((zen ? r.progress : t.distance) / 1000).toFixed(2)} km`);
     this.write('score', t.score.toLocaleString());
     this.drift.hidden = t.driftScore <= 0;

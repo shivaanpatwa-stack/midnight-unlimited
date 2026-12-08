@@ -353,20 +353,32 @@ export function carbonTexture(): THREE.CanvasTexture {
   }, true);
 }
 
-/** Fictional rear number plate. */
+/** Each edited vehicle owns one reusable canvas texture for its number plate. */
+export function updatePlate(texture: THREE.CanvasTexture, text: string): void {
+  const canvas = texture.image as HTMLCanvasElement;
+  const g = canvas.getContext('2d')!;
+  const { width: w, height: h } = canvas;
+  g.fillStyle = '#0c0c0e';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#e8e6de';
+  roundRect(g, 4, 6, w - 8, h - 12, 6);
+  g.fill();
+  g.fillStyle = '#1a1b20';
+  g.font = 'bold 34px monospace';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 2, 235);
+  texture.needsUpdate = true;
+}
+
 export function plateTexture(): THREE.CanvasTexture {
-  return make('plate', 256, 64, (g, w, h) => {
-    g.fillStyle = '#0c0c0e';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = '#e8e6de';
-    roundRect(g, 4, 6, w - 8, h - 12, 6);
-    g.fill();
-    g.fillStyle = '#1a1b20';
-    g.font = 'bold 34px monospace';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('MDN·2400', w / 2, h / 2 + 2);
-  });
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  updatePlate(texture, 'MDN-2400');
+  return texture;
 }
 
 /** Soft dark blob used as a contact shadow under the car. */

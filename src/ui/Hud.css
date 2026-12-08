@@ -74,3 +74,5 @@
 .hud-popups > div[data-kind='bad'] { border-left-color: var(--accent-bright); }
 .hud-popups > div[data-kind='bad'] strong { color: var(--accent-bright); }
 .hud-popups > div[data-kind='info'] { border-left-color: var(--muted); }
+
+.minimal-hud .hud-route,.minimal-hud .tach-heading,.minimal-hud .rpm,.minimal-hud .hud-fps{display:none}

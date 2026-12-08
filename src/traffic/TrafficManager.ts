@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { Rng, clamp, damp } from '../core/rng';
-import { BARRIER, LANES, LANE_WIDTH, Road, type RoadPoint } from '../world/Road';
+import { LANES, LANE_WIDTH, Road, type RoadPoint } from '../world/Road';
 import { TRAFFIC_BODIES, TRAFFIC_COLORS, VEHICLES, getVehicleDef, type BodyShape } from '../vehicles/VehicleDefs';
 import { computeStats, defaultCustomization } from '../vehicles/Customization';
 import { RacerBrain, matchStats, type Personality } from './RacerAI';
@@ -72,6 +72,7 @@ interface TrafficVisual {
 
 const DENSITY: Record<BiomeId, number> = {
   highway: 1, mountain: 0.35, city: 1, industrial: 0.7, expressway: 1, coastal: 0.6, forest: 0.4,
+  desert: 0.45, snow: 0.3, cyberpunk: 0.85, tunnels: 0.55, motorsport: 0,
 };
 const FIRST_CIVILIAN_LANE = 1; // Leave the left lane open for passing.
 
@@ -282,6 +283,8 @@ export class TrafficManager {
       a.slide = 0;
     }
   }
+
+  get civiliansEnabled(): boolean { return this.densityScale > 0; }
 
   /** Place in the race (1 = leading). Eliminated rivals do not count. */
   getRacePlace(playerS: number): number {
@@ -522,7 +525,7 @@ export class TrafficManager {
           a.laneIndex = best;
           a.targetD = LANES[best];
         }
-        const lim = BARRIER - 0.4 - a.halfWidth;
+        const lim = this.road.barrierAt(a.s) - 0.4 - a.halfWidth;
         if (Math.abs(a.d) > lim) {
           a.d = Math.sign(a.d) * lim;
           a.knockVd *= -0.3;

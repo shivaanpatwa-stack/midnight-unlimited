@@ -1,15 +1,15 @@
-import { UPGRADE_NAMES, upgradePrice } from '../game/Career';
+import { DIVISION_NAMES, UPGRADE_NAMES, upgradePrice } from '../game/Career';
 import type { MidnightEngine } from '../game/EngineAPI';
-import { BODY_KITS, BUMPERS, DECALS, FINISHES, LIVERIES, SPOILERS, WHEEL_DESIGNS, computeStats, defaultCustomization, mergeCustomization, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
+import { BODY_KITS, BUMPERS, COSMETICS, DECALS, DIFFUSERS, EXHAUSTS, FINISHES, HOODS, LIVERIES, RIDE_HEIGHTS, SKIRTS, SPLITTERS, SPOILERS, STUDIO_PRESETS, WHEEL_DESIGNS, computeStats, defaultCustomization, mergeCustomization, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
 import type { VehicleDef } from '../vehicles/VehicleDefs';
-import { button, color, cr, icon, num, paints, range, select, specifications, toggle, wheelNames, wheelVisual } from './Presentation';
+import { button, cap, color, cr, icon, num, paints, range, select, specifications, toggle, wheelNames, wheelVisual } from './Presentation';
 
-export const GARAGE_TABS = ['Paint', 'Wheels', 'Body', 'Graphics', 'Lights', 'Tuning'] as const;
+export const GARAGE_TABS = ['Paint', 'Wheels', 'Body', 'Aero', 'Graphics', 'Lights', 'Tuning'] as const;
 export type GarageTab = typeof GARAGE_TABS[number];
 const upgradeParts = Object.keys(UPGRADE_NAMES) as (keyof PerformanceUpgrades)[];
 const lookKeys = [
   'primaryColor', 'secondaryColor', 'finish', 'wheelDesign', 'wheelColor', 'spoiler', 'bodyKit',
-  'bumper', 'livery', 'decal', 'underglow', 'headlightColor', 'windowTint',
+  'bumper', 'livery', 'decal', 'underglow', 'headlightColor', 'windowTint', 'splitter', 'hood', 'diffuser', 'skirts', 'exhaust', 'rideHeight', 'plate',
 ] as const satisfies readonly (keyof CustomizationConfig)[];
 
 function appearanceMatches(a: CustomizationConfig, b: CustomizationConfig): boolean {
@@ -41,6 +41,22 @@ export class GarageStudio {
   get pending(): boolean { return !appearanceMatches(this.current, this.stored); }
   get canUndo(): boolean { return !!this.draft?.history.length; }
   get canReset(): boolean { return !appearanceMatches(this.current, defaultCustomization(this.car)); }
+
+  get quote() { return this.engine.getAppearanceQuote(this.current); }
+
+  get canEquip(): boolean {
+    const quote = this.quote;
+    return this.pending && !quote.locked && quote.price <= this.engine.getSave().career.credits;
+  }
+
+  get status(): string {
+    if (!this.pending) return 'Equipped appearance';
+    const quote = this.quote;
+    if (quote.locked) return 'Live preview · division reward locked';
+    return quote.price ? `Live preview · ${cr(quote.price)} to own and equip` : 'Live preview · ready to equip';
+  }
+
+  get equipLabel(): string { return this.quote.price ? `Buy & equip · ${cr(this.quote.price)}` : 'Equip look'; }
 
   preview(): void {
     if (this.pending) this.engine.previewCustomization(this.current);
@@ -76,12 +92,12 @@ export class GarageStudio {
 
   resetAppearance(): void { this.edit(defaultCustomization(this.car)); }
 
-  equip(): void {
-    if (!this.pending) return;
-    this.engine.applyCustomization(this.current);
+  equip(): boolean {
+    if (!this.canEquip || !this.engine.equipAppearance(this.current)) return false;
     this.engine.clearCustomizationPreview();
     this.drafts.delete(this.engine.getVehicleId());
     this.stopContinuousEdit();
+    return true;
   }
 
   clearDrafts(): void {
@@ -121,16 +137,37 @@ export class GarageStudio {
     return { title: `${UPGRADE_NAMES[part]} · Stage ${tier + 1}`, detail: this.upgradeEffect(part), price: upgradePrice(tier) };
   }
 
+  private statusFor(part: keyof CustomizationConfig, value: string): string {
+    if (this.stored[part] === value) return 'Equipped';
+    const item = COSMETICS[`${part}:${value}`];
+    if (!item || this.engine.getSave().career.cosmetics[this.car.id]?.includes(`${part}:${value}`)) return 'Owned';
+    const quote = this.engine.getAppearanceQuote({ ...defaultCustomization(this.car), [part]: value });
+    if (quote.locked && item.division) return `Locked · ${DIVISION_NAMES[item.division]}`;
+    return item.price ? cr(item.price) : 'Available';
+  }
+
+  private catalog(name: string, key: keyof CustomizationConfig, c: CustomizationConfig, values: readonly string[]): string {
+    const labels: Record<string, string> = { split: 'Two-tone', twin: 'Twin stripes', gridline: 'Gridline', afterhours: 'After Hours', vesper: 'Vesper Works', whiteglass: 'Whiteglass', crown: 'Midnight Crown', 'twin-stripe': 'Twin stripes' };
+    return select(name, key, String(c[key]), values.map((value) => [value, `${labels[value] ?? cap(value)} · ${this.statusFor(key, value)}`]));
+  }
+
   private controls(c: CustomizationConfig): string {
     switch (this.tab) {
       case 'Paint': return `<div class="swatches" aria-label="Paint presets">${paints.map(([name, hex]) => `<button title="${name}" aria-label="${name}" aria-pressed="${c.primaryColor === hex}" data-paint="${hex}" style="--swatch:${hex}"></button>`).join('')}</div>
         ${color('Paint color', 'primaryColor', c.primaryColor)}${color('Accent color', 'secondaryColor', c.secondaryColor)}
-        ${select('Finish', 'finish', c.finish, FINISHES)}`;
-      case 'Wheels': return `<div class="rim-selector" aria-label="Wheel designs">${WHEEL_DESIGNS.map((value) => `<button data-wheel="${value}" title="${wheelNames[value]}" aria-pressed="${c.wheelDesign === value}">${wheelVisual(value)}<span>${wheelNames[value]}</span></button>`).join('')}</div>
+        ${this.catalog('Finish', 'finish', c, FINISHES)}
+        ${select('Studio look', 'preset', '', [['', 'Choose preset'], ...Object.keys(STUDIO_PRESETS).map((id): [string, string] => [id, id])], 'studio')}`;
+      case 'Wheels': return `<div class="rim-selector" aria-label="Wheel designs">${WHEEL_DESIGNS.map((value) => `<button data-wheel="${value}" title="${wheelNames[value]}" aria-pressed="${c.wheelDesign === value}">${wheelVisual(value)}<span>${wheelNames[value]}</span><small>${this.statusFor('wheelDesign', value)}</small></button>`).join('')}</div>
         ${color('Wheel color', 'wheelColor', c.wheelColor)}`;
-      case 'Body': return select('Body kit', 'bodyKit', c.bodyKit, BODY_KITS) + select('Front bumper', 'bumper', c.bumper, BUMPERS) +
-        select('Spoiler', 'spoiler', c.spoiler, SPOILERS.map((v) => v === 'gtwing' ? [v, 'GT wing'] : v)) + range('Window tint', 'windowTint', c.windowTint, 0, 1, 0.02, 'part', '%', 100);
-      case 'Graphics': return select('Livery', 'livery', c.livery, LIVERIES) + select('Door decal', 'decal', c.decal, DECALS.map((v) => v === 'number' ? [v, 'Race number 07'] : v)) + color('Livery color', 'secondaryColor', c.secondaryColor);
+      case 'Body': return this.catalog('Body kit', 'bodyKit', c, BODY_KITS) + this.catalog('Front bumper', 'bumper', c, BUMPERS) +
+        this.catalog('Hood', 'hood', c, HOODS) + this.catalog('Ride height', 'rideHeight', c, RIDE_HEIGHTS) +
+        range('Window tint', 'windowTint', c.windowTint, 0, 1, 0.02, 'part', '%', 100);
+      case 'Aero': return this.catalog('Front splitter', 'splitter', c, SPLITTERS) + this.catalog('Rear wing', 'spoiler', c, SPOILERS) +
+        this.catalog('Rear diffuser', 'diffuser', c, DIFFUSERS) + this.catalog('Side skirts', 'skirts', c, SKIRTS) +
+        this.catalog(this.car.body.exhaust === 'none' ? 'Electric rear trim' : 'Exhaust tips', 'exhaust', c, EXHAUSTS);
+      case 'Graphics': return this.catalog('Livery', 'livery', c, LIVERIES) + this.catalog('Door decal', 'decal', c, DECALS) +
+        color('Livery color', 'secondaryColor', c.secondaryColor) +
+        `<label class="form-row"><span>Number plate</span><input data-part="plate" type="text" maxlength="8" value="${c.plate}" spellcheck="false" autocomplete="off"></label>`;
       case 'Lights': return color('Headlights', 'headlightColor', c.headlightColor) + color('Underglow color', 'underglow', c.underglow ?? '#39c4f8') + toggle('Underglow', 'glowToggle', !!c.underglow, 'part');
       case 'Tuning': return `<div class="upgrade-list">${upgradeParts.map((part) => {
         const tier = this.stored.performance[part];
@@ -151,9 +188,9 @@ export class GarageStudio {
       <div data-garage-stats>${this.stats()}</div>
       <div class="garage-actions">
         ${button('Undo', 'undo-part', false, !this.canUndo)}${button('Reset', 'reset-parts', false, !this.canReset)}
-        ${button(`Equip look ${icon('check')}`, 'equip-parts', true, !this.pending)}
+        ${button(`<span data-equip-label>${this.equipLabel}</span> ${icon('check')}`, 'equip-parts', true, !this.canEquip)}
       </div>
-      <p class="garage-status micro" data-draft-status aria-live="polite">${this.pending ? 'Live preview · equip to save' : 'Equipped appearance'}</p>
+      <p class="garage-status micro" data-draft-status aria-live="polite">${this.status}</p>
     </section>`;
   }
 }

@@ -1,3 +1,4 @@
+import type { MusicAction, MusicStatus } from '../audio/Music';
 import type { AiDifficulty } from '../core/Settings';
 /**
  * THE public contract between the engine (Phase 1) and game layer / UI
@@ -13,7 +14,8 @@ import type { QualityLevel, UserSettings } from '../core/Settings';
 import type { InputManager } from '../input/InputManager';
 import type { CameraMode } from '../camera/CameraRig';
 import type { CustomizationConfig } from '../vehicles/Customization';
-import type { HandlingStats, VehicleDef } from '../vehicles/VehicleDefs';
+import type { Division, HandlingStats, VehicleDef } from '../vehicles/VehicleDefs';
+import type { ActiveWeather, TimeOfDay, Weather } from '../world/Atmosphere';
 import type { BiomeId } from '../world/Biomes';
 import type { RunMode, RunResult, RunStatus } from './Run';
 import type { PerformanceUpgrades } from '../vehicles/Customization';
@@ -30,14 +32,21 @@ export interface SessionOptions {
   trafficDensity?: number;
   /** Force weather: true = rain all session, false = dry, undefined = dynamic. */
   rain?: boolean;
+  weather?: Weather;
+  timeOfDay?: TimeOfDay;
+  cycleTime?: boolean;
   /** v1.2: AI / mode difficulty (defaults to Settings → AI opponents). */
   difficulty?: AiDifficulty;
   /** v1.2: circuit index (Circuit Racing). */
   track?: number;
+  /** Select an unlocked series when starting a fresh Championship. */
+  seriesDivision?: Division;
   /** v1.2: rival to race (Rival Battles); defaults to the next on the ladder. */
   rivalId?: string;
   /** v1.2: Arcade Challenge — the daily set or a random shuffle. */
   arcade?: 'daily' | 'shuffle';
+  /** Keeps a shuffled challenge repeatable when restarting. */
+  arcadeSeed?: number;
 }
 
 /** Live read-only snapshot, cheap to call every frame. */
@@ -61,6 +70,8 @@ export interface Telemetry {
   biomeName: string;
   inTunnel: boolean;
   raining: boolean;
+  weather: ActiveWeather;
+  timeOfDay: TimeOfDay;
   cameraMode: CameraMode;
   fps: number;
   roadS: number;
@@ -131,6 +142,8 @@ export interface MidnightEngine {
   getCustomization(vehicleId?: string): CustomizationConfig;
   /** Merge and apply to the rendered car immediately (if it is the current car). Persists. */
   applyCustomization(patch: Partial<CustomizationConfig>, vehicleId?: string): CustomizationConfig;
+  getAppearanceQuote(look: CustomizationConfig, vehicleId?: string): { price: number; locked: boolean };
+  equipAppearance(look: CustomizationConfig): boolean;
   /** Effective handling stats after upgrades. */
   getStats(vehicleId?: string): HandlingStats;
 
@@ -144,6 +157,9 @@ export interface MidnightEngine {
   capturePhoto(): Promise<Blob>;
   onFrame(cb: (dt: number) => void): () => void;
   setRain(raining: boolean | null): void;
+  getMusic(): MusicStatus;
+  musicAction(action: MusicAction): void;
+  playMenuSound(): void;
 
   // ---- settings & persistence ----
   getSettings(): UserSettings;

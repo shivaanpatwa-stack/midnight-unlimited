@@ -32,6 +32,7 @@ export interface RoadSample {
   heading: number;
   /** Terrain height under the road (y minus elevation). */
   terrainY: number;
+  widthScale: number;
   elevation: number;
   sideLeft: number;
   sideRight: number;
@@ -97,6 +98,8 @@ export class Road {
     }
     this.pushSample(0);
   }
+
+  get isCircuit(): boolean { return this.layout === 'circuit'; }
 
   /** True for laid-out loops (circuit / park). */
   get isLoop(): boolean {
@@ -170,6 +173,10 @@ export class Road {
     return this.baseIndex * STEP;
   }
 
+  get backtrackLimit(): number {
+    return this.minS > 0 ? this.minS + 2 * CHUNK_LENGTH : 0;
+  }
+
   private pushSample(i: number): void {
     const s = i * STEP;
     const b = this.zones.blendAt(s, this.blend);
@@ -178,16 +185,22 @@ export class Road {
       const L = this.loop, k = ((i % L.n) + L.n) % L.n, lap = Math.floor(i / L.n);
       const y = L.y[k] + 0.5;
       this.samples.push({
-        s, x: L.x[k], z: L.z[k], heading: L.h[k] + lap * L.turn, y, terrainY: y, elevation: 0,
+        s, x: L.x[k], z: L.z[k], heading: L.h[k] + lap * L.turn, y, terrainY: y, elevation: 0, widthScale: b.widthScale,
         sideLeft: Math.min(b.sideLeft, 2), sideRight: Math.min(b.sideRight, 2), waterLeft: 0, waterRight: 0,
       });
       return;
     }
     const flat = this.layout === 'drag';
-    const y0 = (flat ? 0 : b.hillAmp * fbm1D(this.seed + 7, s / b.hillScale)) + b.elevation;
+    const terrainY = flat ? 0 : b.hillAmp * fbm1D(this.seed + 7, s / b.hillScale);
+    const bridge = (b.dominant === 'coastal' || b.dominant === 'mountain')
+      ? 12 * smoothstep(0.2, 0.8, Math.sin(s * Math.PI * 2 / 1020)) * smoothstep(0.5, 1, b.weight) : 0;
+    const district = b.dominant === 'city'
+      ? 9 * smoothstep(0.4, 0.9, Math.sin(s * Math.PI * 2 / 1500)) * smoothstep(0.5, 1, b.weight) : 0;
+    const elevation = flat ? 0 : b.elevation + bridge + district;
+    const y0 = terrainY + elevation;
     this.samples.push({
-      s, x: this.x, z: this.z, heading: this.heading, y: y0, terrainY: y0 - b.elevation,
-      elevation: b.elevation, sideLeft: b.sideLeft, sideRight: b.sideRight,
+      s, x: this.x, z: this.z, heading: this.heading, y: y0, terrainY, widthScale: b.widthScale,
+      elevation, sideLeft: b.sideLeft, sideRight: b.sideRight,
       waterLeft: b.waterLeft, waterRight: b.waterRight,
     });
   }
@@ -209,7 +222,7 @@ export class Road {
       k -= this.heading * 0.0009;
       if (Math.abs(this.heading) > 1.1) k -= Math.sign(this.heading) * 0.004;
       const h0 = this.heading;
-      this.heading += k * STEP;
+      this.heading = clamp(this.heading + k * STEP, -1.34, 1.34);
       const hm = (h0 + this.heading) * 0.5;
       this.x += Math.sin(hm) * STEP;
       this.z += Math.cos(hm) * STEP;
@@ -230,7 +243,9 @@ export class Road {
     const prev = this.chunks.get(c - 1);
     // Tunnels come in runs of 1–3 chunks and never on elevated sections or the first km.
     let tunnel = false;
-    if (!elevated && c > 4 && (this.layout === 'open' || this.layout === 'closed')) {
+    if (biome === 'tunnels' && !elevated && c % 6 !== 2 && c % 6 !== 3) {
+      tunnel = this.zones.biomeAt(c * CHUNK_LENGTH) === biome && this.zones.biomeAt((c + 1) * CHUNK_LENGTH) === biome;
+    } else if (biome !== 'tunnels' && !elevated && c > 4 && (this.layout === 'open' || this.layout === 'closed')) {
       if (prev?.tunnel) tunnel = rng.chance(0.45);
       else tunnel = rng.chance(def.tunnelChance);
       // Tunnels need the whole chunk to share a biome (no half-blended sides).
@@ -239,7 +254,7 @@ export class Road {
     let ramp: Ramp | null = null;
     // The park (gymkhana / survival) has a kicker in every third chunk, identical every lap.
     const parkRamp = this.layout === 'park' && cc % 3 === 1;
-    if (!tunnel && (parkRamp || this.layout === 'stunt' || (this.layout === 'open' && c > 2 && rng.chance(def.rampChance)))) {
+    if (!tunnel && (parkRamp || this.layout === 'stunt' || (this.layout === 'open' && biome !== 'motorsport' && c > 2 && rng.chance(def.rampChance)))) {
       const s0 = c * CHUNK_LENGTH + rng.range(60, 140);
       const wide = this.layout === 'stunt' || rng.chance(0.3);
       ramp = { s0, length: 24, height: rng.range(1.8, 2.8), dMin: wide ? -LANE_WIDTH * 2 : -LANE_WIDTH, dMax: wide ? LANE_WIDTH * 2 : LANE_WIDTH };
@@ -264,7 +279,7 @@ export class Road {
 
   /** Drop samples/metadata behind s to bound memory. */
   prune(s: number): void {
-    const drop = Math.floor(s / STEP) - this.baseIndex;
+    const drop = Math.floor(s / CHUNK_LENGTH) * CHUNK_SAMPLES - this.baseIndex;
     if (drop > 400) {
       this.samples.splice(0, drop);
       this.baseIndex += drop;
@@ -295,12 +310,20 @@ export class Road {
   }
 
   /** Interpolated sample field. */
-  sampleField(s: number, field: 'elevation' | 'terrainY' | 'waterLeft' | 'waterRight'): number {
+  sampleField(s: number, field: 'elevation' | 'terrainY' | 'waterLeft' | 'waterRight' | 'widthScale'): number {
     const i = this.sampleIndex(s);
     const a = this.samples[i];
     const b = this.samples[i + 1];
     const t = clamp((s - a.s) / STEP, 0, 1);
     return a[field] + (b[field] - a[field]) * t;
+  }
+
+  widthScaleAt(s: number): number {
+    return this.sampleField(s, 'widthScale');
+  }
+
+  barrierAt(s: number): number {
+    return BARRIER * this.widthScaleAt(s);
   }
 
   private tmp: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, fx: 0, fz: 1, rx: -1, rz: 0, slope: 0 };
@@ -320,7 +343,7 @@ export class Road {
       s += along;
       if (Math.abs(along) < 0.01) break;
     }
-    s = Math.max(s, this.minS);
+    s = Math.max(s, this.backtrackLimit);
     this.pointAt(s, p);
     out.s = s;
     out.d = (x - p.x) * p.rx + (z - p.z) * p.rz;

@@ -71,6 +71,7 @@ export interface UserSettings {
   cameraShake: number; // 0..1
   masterVolume: number; // 0..1
   showFps: boolean;
+  hudMode: 'full' | 'minimal' | 'off';
   resolutionScale: number;
   shadows: boolean;
   bloom: boolean;
@@ -183,6 +184,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   cameraShake: 0.7,
   masterVolume: 0.6,
   showFps: false,
+  hudMode: 'full',
   resolutionScale: 1,
   shadows: true,
   bloom: true,

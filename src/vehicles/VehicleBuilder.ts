@@ -15,7 +15,8 @@ import {
   box, brakeGeometries, bumperGeometry, diffuserGeometry, exhaustPositions, kitGeometry, merge, mirrorGeometry,
   projectDecal, rimGeometry, spoilerGeometry, tireGeometry,
 } from './CarParts';
-import { carbonTexture, contactShadowTexture, grilleTexture, headlightTexture, plateTexture, taillightTexture } from './CarTextures';
+import { APPEARANCE_PARTS, appearanceGeometry, type AppearancePart } from './AppearanceParts';
+import { carbonTexture, contactShadowTexture, grilleTexture, headlightTexture, plateTexture, taillightTexture, updatePlate } from './CarTextures';
 
 export { rimGeometry } from './CarParts';
 
@@ -260,6 +261,12 @@ export class VehicleVisual {
   private config: CustomizationConfig | null = null;
   private trackExtra = 0;
   private bumper: THREE.Mesh | null = null;
+  private factoryDiffuser: THREE.Mesh | null = null;
+  private paintParts = new Map<AppearancePart, THREE.Mesh>();
+  private readonly exhaustMesh = new THREE.Group();
+  private tipMaterial: THREE.MeshStandardMaterial;
+  private plateMap: THREE.CanvasTexture | null = null;
+  rideOffset = 0;
   private liveryUniform = { value: 0 };
   private decalUniform = { value: 0 };
   private graphicColor = { value: new THREE.Color() };
@@ -299,7 +306,15 @@ export class VehicleVisual {
           float x = abs(vPanel.x);
           if (uLivery > 0.5 && uLivery < 1.5) stripe = step(0.10,x)*step(x,0.23)*step(0.3, vLocalNormal.y + 0.35);
           if (uLivery > 1.5 && uLivery < 2.5) stripe = smoothstep(0.63,0.65,vPanel.y + 0.22*vPanel.z);
-          if (uLivery > 2.5) stripe = step(0.03,abs(vPanel.z + 2.9*vPanel.y - 2.35))*step(abs(vPanel.z + 2.9*vPanel.y - 2.35),0.28);
+          if (uLivery > 2.5 && uLivery < 3.5) stripe = step(0.03,abs(vPanel.z + 2.9*vPanel.y - 2.35))*step(abs(vPanel.z + 2.9*vPanel.y - 2.35),0.28);
+          if (uLivery > 3.5) {
+            float line = abs(vPanel.z - vPanel.y * 1.9 + abs(vPanel.x) * 0.9);
+            if (uLivery < 4.5) stripe = step(0.075, line) * step(line, 0.32) + 0.65 * step(0.39, line) * step(line, 0.43);
+            else if (uLivery < 5.5) stripe = step(vPanel.y, 0.55 + 0.22 * sin(vPanel.z * 1.8)) * (0.55 + 0.45 * step(0.56, fract(vPanel.z * 8.0)));
+            else if (uLivery < 6.5) stripe = step(0.43, abs(vPanel.x)) * step(0.45, fract((vPanel.z + vPanel.y * 3.0) * 1.52));
+            else if (uLivery < 7.5) stripe = step(0.75, vPanel.y + abs(vPanel.z) * 0.23) * (0.60 + 0.4 * step(0.61, fract(vPanel.x * 14.0 + vPanel.z * 1.45)));
+            else stripe = step(0.07, x) * step(x, 0.17) + step(0.75, vPanel.y + abs(vPanel.z) * 0.17) * step(0.71, x);
+          }
           diffuseColor.rgb = mix(diffuseColor.rgb, uGraphic, stripe);
           if (uDecal > 0.5 && abs(vLocalNormal.x) > 0.7) {
             vec2 badge = vec2(0.5 - sign(vPanel.x)*(vPanel.z + 0.19)/0.68, 0.5 + (vPanel.y-uBelt+0.22)/0.39);
@@ -392,12 +407,18 @@ export class VehicleVisual {
         this.headMats.push(m);
         mat = m;
       } else if (kind === 'tail') mat = this.tailMat;
-      else if (kind === 'plate') mat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.5 });
+      else if (kind === 'plate') {
+        this.plateMap = plateTexture();
+        mat = new THREE.MeshStandardMaterial({ map: this.plateMap, roughness: 0.5 });
+      }
       else mat = grilleMat(kind === 'grille' ? st.grille ?? 'mesh' : kind);
       this.body.add(new THREE.Mesh(g, mat));
     }
     if (lay.pods) this.body.add(new THREE.Mesh(lay.pods, this.paint));
-    if (st.diffuser) this.body.add(new THREE.Mesh(diffuserGeometry(s, st.diffuser === 'race'), carbon));
+    if (st.diffuser) {
+      this.factoryDiffuser = new THREE.Mesh(diffuserGeometry(s, st.diffuser === 'race'), carbon);
+      this.body.add(this.factoryDiffuser);
+    }
     if (b.hoodScoop) {
       const z = (b.windshieldZ + s.L2) / 2 - 0.05;
       const scoop = new THREE.Shape();
@@ -574,16 +595,30 @@ export class VehicleVisual {
 
     // Exhaust tips: polished outer pipe and a dark inner.
     this.exhausts = lay.exhausts;
-    const tipMat = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.25, side: THREE.DoubleSide });
+    const tipMat = this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.25, side: THREE.DoubleSide });
     const sootMat = new THREE.MeshBasicMaterial({ color: 0x060606 });
     const big = b.exhaust === 'center' || b.exhaust === 'quad' ? 0.042 : 0.05;
     for (const p of this.exhausts) {
       const t = new THREE.Mesh(new THREE.CylinderGeometry(big, big * 1.05, 0.16, 16, 1, true).rotateX(Math.PI / 2), tipMat);
-      t.position.copy(p);
       const inner = new THREE.Mesh(new THREE.CircleGeometry(big * 0.88, 14).rotateY(Math.PI), sootMat);
-      inner.position.copy(p).add(V(0, 0, 0.03));
-      this.body.add(t, inner);
+      inner.position.z = 0.03;
+      const tip = new THREE.Group();
+      tip.position.copy(p);
+      if (b.exhaust === 'side') tip.rotation.y = -Math.sign(p.x) * Math.PI / 2;
+      tip.add(t, inner);
+      this.exhaustMesh.add(tip);
     }
+
+    if (!this.exhausts.length) {
+      const trimZ = -s.L2 - 0.008;
+      for (const side of [-1, 1]) {
+        const tip = new THREE.Mesh(box(b.width * 0.21, 0.03, 0.035, 0, 0, 0), tipMat);
+        tip.position.set(side * b.width * 0.26, b.clearance + 0.1, trimZ);
+        this.exhaustMesh.add(tip);
+      }
+      sootMat.dispose();
+    }
+    this.body.add(this.exhaustMesh);
 
     // ---- ground contact shadow + underglow ----
     const contact = new THREE.Mesh(
@@ -706,6 +741,32 @@ export class VehicleVisual {
       for (const w of this.wheels) w.pivot.position.x = w.base.x + w.side * this.trackExtra;
     }
     if (!prev || prev.bumper !== c.bumper) this.setBumper(c.bumper);
+    if (this.plateMap && prev?.plate !== c.plate) updatePlate(this.plateMap, c.plate);
+    this.rideOffset = c.rideHeight === 'lowered' ? -Math.min(0.045, this.shape.clearance * 0.24)
+      : c.rideHeight === 'raised' ? 0.052 : 0;
+    this.body.position.y = this.rideOffset;
+    if (!prev || prev.exhaust !== c.exhaust) {
+      this.exhaustMesh.visible = this.exhausts.length > 0 || c.exhaust !== 'stock';
+      this.tipMaterial.color.set(c.exhaust === 'titanium' ? 0x689ed0 : c.exhaust === 'oval' ? 0x555962 : 0xb0b4bc);
+      for (const tip of this.exhaustMesh.children) {
+        tip.scale.set(c.exhaust === 'oval' ? 1.55 : c.exhaust === 'titanium' ? 1.12 : 1, c.exhaust === 'oval' ? 0.72 : 1, 1);
+      }
+    }
+    for (const part of APPEARANCE_PARTS) {
+      if (prev && prev[part] === c[part]) continue;
+      const old = this.paintParts.get(part);
+      if (old) {
+        old.removeFromParent();
+        old.geometry.dispose();
+        this.paintParts.delete(part);
+      }
+      if (part === 'diffuser' && this.factoryDiffuser) this.factoryDiffuser.visible = c.diffuser === 'stock';
+      const geometry = appearanceGeometry(this.sampler, part, c);
+      if (!geometry) continue;
+      const mesh = new THREE.Mesh(geometry, part === 'hood' && c.hood === 'raised' ? this.paint : this.secondary);
+      this.paintParts.set(part, mesh);
+      this.body.add(mesh);
+    }
   }
 
   private setBumper(style: Bumper): void {
@@ -737,6 +798,7 @@ export class VehicleVisual {
     });
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
+    this.plateMap?.dispose();
     this.headlightSpot.shadow?.map?.dispose();
   }
 

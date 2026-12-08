@@ -28,8 +28,8 @@
  */
 import { Rng, clamp } from '../core/rng';
 
-export type MusicStyle = 'menu' | 'cruise' | 'drive' | 'pursuit';
-export const MUSIC_STYLES: readonly MusicStyle[] = ['menu', 'cruise', 'drive', 'pursuit'];
+export type MusicStyle = 'menu' | 'garage' | 'cruise' | 'drive' | 'pursuit';
+export const MUSIC_STYLES: readonly MusicStyle[] = ['menu', 'garage', 'cruise', 'drive', 'pursuit'];
 
 interface StyleDef {
   bpm: number;
@@ -75,6 +75,15 @@ const STYLES: Record<MusicStyle, StyleDef> = {
     padCutoff: 900, arpCutoff: 1900, bassCutoff: 320,
     mix: { pad: 1, bass: 0.8, kick: 0.45, snare: 0, hat: 0.35, arp: 0.75 },
   },
+  garage: {
+    bpm: 91, root: 43, scale: DORIAN,
+    progressions: [[0, 2, 4, 6], [0, 5, 3, 4], [3, 1, 0, 0]],
+    kick: 'x.......x.......', snare: '............x...', hat: '..a...x...a..x.x',
+    bass: 'r....f..r..o....', arp: 'x...x.x.x.....x.', swing: 0.12,
+    padWave: 'triangle', arpWave: 'triangle', bassWave: 'sine',
+    padCutoff: 1050, arpCutoff: 1950, bassCutoff: 400,
+    mix: { pad: 0.95, bass: 0.79, kick: 0.44, snare: 0.36, hat: 0.38, arp: 0.68 },
+  },
   // Laid-back, swung: free roam, relaxed runs.
   cruise: {
     bpm: 96, root: 38, scale: DORIAN,
@@ -108,6 +117,22 @@ const STYLES: Record<MusicStyle, StyleDef> = {
 };
 
 /** A style with its patterns parsed into typed arrays (once, at module load). */
+const TRACK_NAMES: Record<MusicStyle, string> = {
+  menu: 'Night Signal', garage: 'Service Bay', cruise: 'Moonwake FM', drive: 'Redline Relay', pursuit: 'Last Light',
+};
+export const MUSIC_TRACKS = MUSIC_STYLES.map((id) => ({ id, title: TRACK_NAMES[id], bpm: STYLES[id].bpm }));
+
+export interface MusicStatus {
+  title: string;
+  bpm: number;
+  playing: boolean;
+  enabled: boolean;
+  shuffle: boolean;
+  repeat: boolean;
+  auto: boolean;
+}
+export type MusicAction = 'toggle' | 'previous' | 'next' | 'shuffle' | 'repeat' | 'auto';
+
 interface Compiled {
   def: StyleDef;
   kick: Uint8Array;
@@ -244,9 +269,9 @@ export class MusicPlayer {
     this.bufferSeed = seed * 104729 + 3;
   }
 
-  /** Style currently playing (or about to, after the next bar), or null when stopped. */
+  /** Style currently playing, or null when stopped. */
   get style(): MusicStyle | null {
-    return this.playing ? (this.pending ?? this.styleId) : null;
+    return this.playing ? this.styleId : null;
   }
 
   get isPlaying(): boolean {
@@ -264,6 +289,15 @@ export class MusicPlayer {
     if (this.g) {
       // Already running (possibly fading out): fade back in and change style on the next bar.
       this.pending = style === this.styleId ? null : style;
+      const out = this.g.out.gain;
+      if (this.pending && this.playing) {
+        const untilBar = this.nextTime + (this.stepInBar === 0 ? 0 : 16 - this.stepInBar) * 15 / this.st.def.bpm;
+        const seam = Math.max(now + 0.05, untilBar);
+        out.cancelScheduledValues(now);
+        out.setTargetAtTime(1, now, 0.075);
+        out.setTargetAtTime(0.32, Math.max(now, seam - 0.17), 0.055);
+        out.setTargetAtTime(1, seam, 0.17);
+      }
       if (!this.playing) {
         this.g.out.gain.cancelScheduledValues(now);
         this.g.out.gain.setTargetAtTime(1, now, 0.3);

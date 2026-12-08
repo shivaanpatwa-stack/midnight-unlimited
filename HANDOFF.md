@@ -1,19 +1,20 @@
-# MIDNIGHT // UNLIMITED — Handoff (v1.2 expansion, paused after Phase 3)
+# MIDNIGHT // UNLIMITED — Beyond Midnight handoff
 
-Phase 1 delivers the engine: an endless, procedurally generated night driving
-world with arcade vehicle physics, traffic, scoring, cameras, effects, audio
-foundations and persistence. The game layer adds seven driving modes, progression,
-a showroom and customization studio, and the graphite/crimson interface.
+Beyond Midnight is the v1.2 local expansion of the browser arcade racer. It includes
+24 fictional vehicles, 17 modes, and twelve selectable environments, including all
+ten requested environments and two retained routes.
 
-- Run: `npm install` then `npm run dev` (http://localhost:5173)
-- Type check + production build: `npm run build` → static site in `dist/`
-- Deploy: push to `main`; `.github/workflows/deploy.yml` publishes `dist/` to GitHub Pages
-  at `https://<user>.github.io/midnight-unlimited/` (repo Settings → Pages → Source: *GitHub Actions*).
+- Run locally with `npm run dev`. Vite prints the local address.
+- Run `npm run build` for TypeScript validation and the static site in `dist/`.
+- The existing GitHub Pages workflow and `/midnight-unlimited/` build path remain in place.
 
-**Current state (2026-12-08):** v1.1 is committed. The v1.2 "Beyond Midnight" expansion is on branch `v1.2-expansion` as **uncommitted local changes**: Phases 1–3 are done and browser-tested, Phases 4–7 are not started. `npm run build` passes. **Start with §12**, then the "Status at pause" and "Handover to Codex" sections at the end of `DEVELOPMENT_PROGRESS.md`. Owner approval is required for any commit, push, merge, or deployment.
+The branch is `v1.2-expansion`. Checkpoint `1b76f6f` is intact and the new work
+is local and uncommitted. Owner approval is required before committing, pushing, merging
+or deploying. Section 12 documents the current expansion. Sections 1–11 retain
+architecture and earlier release notes.
 
 Stack: Three.js 0.187, TypeScript, Vite 8, Rapier 3D (compat/WASM), Web Audio, LocalStorage.
-No backend, no paid APIs, no external asset URLs. The seven mode previews are bundled WebP captures from the game.
+No backend, no paid APIs, no external asset URLs. Mode and environment previews are bundled WebP captures from the game.
 
 ---
 
@@ -153,7 +154,7 @@ collision flash in the HUD.
 **Audio** (foundation): synthesized engine (pitch from RPM, character per archetype),
 tyre screech, wind, nitro hiss, impact/landing thumps, near-miss whoosh, UI blips.
 
-**UI**: single-click Quick Drive from the main menu, a visual seven-mode selector, live 3D garage and dealership, career overview and achievements, challenges, and settings. HUD instruments sit outside the driving line. The HUD also shows timed objectives, race position, a starting-light countdown, and drift and combo feedback. Backquote or F3 toggles the debug readout.
+**UI**: single-click Quick Drive from the main menu, an event selector grouped by play style, live 3D garage and dealership, career overview and achievements, challenges, and settings. HUD instruments sit outside the driving line. The HUD also shows timed objectives, race position, a starting-light countdown, and drift and combo feedback. Backquote or F3 toggles the debug readout.
 
 **Performance**: instanced props, shared materials, pooled chunks/particles/skids/traffic,
 frustum culling (bounding spheres per chunk mesh), far-chunk detail reduction, single
@@ -218,7 +219,7 @@ src/
   audio/  AudioEngine
   ui/     Menus, MenuScreens, GarageStudio, Hud, shared presentation and screen styles
   persistence/ Storage
-public/previews/               seven local WebP captures used by the mode selector
+public/previews/               local WebP captures used by the Events screen
 public/models/                 optional bundled GLB models (currently none)
 .github/workflows/deploy.yml   GitHub Pages
 ```
@@ -235,7 +236,7 @@ public/models/                 optional bundled GLB models (currently none)
 - Changing graphics quality rebuilds chunk/traffic/particle pools in place (brief hitch).
 - Streetlight "passing light" timing approximates lamp spacing; it is not tied to exact poles.
 - Building windows/neon are shader-based on boxes; no interiors or detailed facades.
-- Audio is synthesized. Procedural music exists in `src/audio/Music.ts` but is not wired into the game yet (§12).
+- Audio and the soundtrack are synthesized through Web Audio (§12).
 - Rapier compat build inlines WASM (≈1.7 MB gzipped) — the largest download.
 - Mobile/touch controls are not implemented.
 - In-browser testing is done (Chrome, Apple Silicon). See `DEVELOPMENT_PROGRESS.md`. Handling
@@ -244,7 +245,7 @@ public/models/                 optional bundled GLB models (currently none)
 
 ## 7. Remaining work
 
-v1.2 Phases 4–7 (see §12). Still outside scope: sample-based audio, leaderboards, a tutorial, touch driving controls, and licensed GLB cars.
+The current release checklist is in Section 12 and `DEVELOPMENT_PROGRESS.md`. Sample-based audio, leaderboards, a tutorial, touch driving controls and licensed GLB cars are outside this expansion.
 
 ## 8. How Codex should integrate
 1. Treat `MidnightEngine` + `engine.events` as the only API. If you need something new,
@@ -350,71 +351,78 @@ the car for automated screenshots and tests. They are off by default.
 - `MidnightEngine.setShowroomView`, `previewCustomization` and `clearCustomizationPreview` expose presentation to UI code. The garage stage is drawn by the existing renderer. Committed customization still uses `applyCustomization` and the existing save format.
 - Run `npm run build` for TypeScript and the production bundle. The built assets use `/midnight-unlimited/` for GitHub Pages. Use a fresh browser profile for screenshot runs, purchases and save import tests. See `DEVELOPMENT_PROGRESS.md` for the latest verification and screenshot location.
 
-## 12. v1.2 "Beyond Midnight" expansion — status for the next developer
+## 12. Beyond Midnight implementation
 
-Branch `v1.2-expansion`, all work **uncommitted** in the working directory. The brief had 7 phases. The detailed
-checklist and test numbers are in `DEVELOPMENT_PROGRESS.md` (v1.2 section).
+### World and conditions
 
-### Done and browser-tested
-- **Phase 1 — Driving.** Steering sensitivity 0–200 %, faster response, steering / straightening / drift assists,
-  difficulty presets Casual / Arcade / Expert (`ASSIST_TUNING` in `Settings.ts`), softer wall glances, manual
-  gearbox (W / Q when automatic is off), speed-eased FOV and camera, Music and Ambience volume sliders, AI
-  difficulty setting.
-- **Phase 2 — Vehicles.** 8 → 24 original cars in `VehicleDefs.ts`, built procedurally (`VehicleBuilder.ts`,
-  `BodyGen.ts`, `CarParts.ts`), 11 engine voicings in `AudioEngine.ts`, full customization, a model cache that keeps
-  the 4 most recent car models.
-- **Phase 3 — Modes + AI.** 10 new modes in `src/game/Modes.ts` (Circuit, Elimination, Drag, Checkpoint Rush,
-  Precision, Gymkhana, Survival, Arcade Challenge, Rival Battles, Championship), closed-loop `circuit` / `park` and
-  `drag` road layouts in `Road.ts`, pooled obstacles in `src/world/Obstacles.ts`, racing AI in
-  `src/traffic/RacerAI.ts` (6 personalities, 4 difficulties), a mode menu with categories and previews
-  (`public/previews/*.webp`), save format v5 (`Storage.ts`, `VERSION = 5`).
+- Ten target environments are Kogane Neon District, Moonwake Coast, Copper Basin, Hoshimine Alpine Pass,
+  Bayside Industrial, New Meridian, Cedar Forest, Whiteglass Range, Undercity Link and Vesper Raceway.
+  Wangan Highway and Shuto Expressway remain available, for twelve total.
+- `Biomes.ts` defines route variables and blends adjacent terrain profiles. `Road.ts` provides the seeded
+  centerline, varying width, road height, bridges, tunnel sections and loop layouts. `Chunk.ts`,
+  `ChunkManager.ts` and `Scenery.ts` share and stream the road ribbons and scenery pools. Use
+  `road.barrierAt(s)` and `road.widthScaleAt(s)` when following a changing road width.
+- Clear, Overcast, Light rain, Heavy rain, Fog and Snow share profiles in `Atmosphere.ts`. Dynamic
+  weather is optional. Snow is selectable on Whiteglass and Hoshimine routes. The five clock profiles are
+  Sunrise, Daytime, Sunset, Twilight and Midnight. Midnight is the default. The optional clock advances
+  through one day in fourteen driving minutes.
+- Custom Run, Zen Drive and Circuit Racing expose compatible conditions. Custom Run preserves the five
+  traffic choices. The dedicated loop layouts use civilian-free races. Twelve real game captures load from
+  `public/previews/environments/`. Original scene assets and audio are documented in `src/assets/README.md`.
 
-### Partly done
-- **Career divisions (Phase 5).** `Division` = `rookie | challenger | pro | elite | legend` (`VehicleDefs.ts`).
-  Five top cars carry `division: 'pro' | 'elite' | 'legend'`, but **nothing enforces it**: the dealership
-  (`MenuScreens.ts`, around the `careerLevel(career.xp) >= car.unlockLevel` check) only checks level and price.
-  `CareerData` (`src/game/Career.ts`) has no division field yet. Its v1.2 additions are `records` per
-  mode / track / day, `rivals`, `championship` and `titles`.
-- **Music (Phase 6).** `src/audio/Music.ts` → `MusicPlayer` (procedural, no assets). It is **not imported anywhere
-  and has never been listened to**. Only a mocked-AudioContext logic test was run: exact tempo, no NaN values,
-  no nodes created while playing, clean teardown, deterministic per seed. API:
-  `new MusicPlayer(ctx, musicBus, seed)`, `start(style)`, `stop(fade)`, `setIntensity(0..1)`, `dispose()`.
-  The styles are `menu | cruise | drive | pursuit`, and `start()` while playing switches at the next bar.
-  `AudioEngine` already has `musicBus` and the Music volume slider (`setAmbience(ambience, music)`).
+### Vehicles and career
 
-### Not started — how to continue
-1. **Phase 4 — Environments.** Add biomes (desert, alpine, snow, cyberpunk city, tunnels, motorsport circuit) to
-   `BIOMES` in `src/world/Biomes.ts`. Adding a `BiomeId` exposes it in the Custom Run menu and the mixed route
-   (`ZoneSequence`), so check every `Record<BiomeId, …>` and `switch` over biomes (TrafficManager, Chunk, Road,
-   EventBus, EngineAPI). Add bridges, overpasses and landmarks in `Chunk.ts` using the pools. Variable road
-   width is the hard part: `BARRIER`, `ROAD_HALF` and `LANES` are global constants used in about 45 places.
-   Add snow and fog weather. Sunrise, sunset or day options conflict with rule 10 ("night only") in
-   `CLAUDE.md` / `AGENTS.md`, so **ask the owner before changing that rule**. Add traffic variety.
-2. **Phase 5 — Customization + career.** Expand the customization options in `Customization.ts`. Add a division
-   to `CareerData` (bump `Storage.VERSION` to 6 and migrate older saves with a safe default), plus a way to earn
-   promotion (for example championships or rival ladder progress). Enforce `car.division` in the dealership,
-   next to the level check.
-3. **Phase 6 — Audio / UI polish.** In `AudioEngine.unlock()`, after `musicBus` is created:
-   `this.music = new MusicPlayer(ctx, this.musicBus, seed)`. Suggested mapping: menus / garage / results
-   `'menu'` at intensity ≈ 0.3; free roam `'cruise'`; races `'drive'`; pursuit, time attack and the final lap
-   `'pursuit'`. Drive intensity from speed / top speed, plus nitro and the last lap. Expose this through
-   `MidnightEngine`, not from UI code. Pausing works already because `AudioEngine.suspend()` suspends the
-   context. Then **listen to it** and tune the levels. After that: tunnel reverb, menu / countdown / finish /
-   garage sounds, dealership filter and sort, vehicle comparison polish, career navigation.
-4. **Phase 7 — Finish.** Full playtest of every mode, an FPS measurement on the Medium preset, update this file and write a final report.
+- Twenty-four vehicles share the live showroom and driving geometry. Kaze Nightjar retains the
+  `kaze-gt` ID. Ironclad 69 Valiant retains `ironclad-69`.
+- The garage adds forged and rally wheels, aero parts, hood variants, stance, plates, additional colors,
+  five division liveries, and exhaust or EV trim variants. The darker/finned options use body-scaled geometry
+  in `AppearanceParts.ts` and `VehicleBuilder.ts`. Drafts preview immediately. Confirmed purchases deduct credits
+  once per car and restore ownership when re-equipped. Existing performance tiers and looks carry forward.
+- Career derives Rookie, Challenger, Pro, Elite and Midnight Legend from XP and event milestones.
+  Division-only challenges, paint liveries, premium vehicle access and one-time bonuses are in `Career.ts`.
+  Older owned cars remain usable. Career includes 36 recent event entries, mastery, track and daily records,
+  achievements, trophies, standings and collection completion. All seventeen public modes remain accessible.
+- Each division has its own four-round Championship calendar. The chosen series and running points persist,
+  the final pays double points, and players can re-enter any unlocked division. Ending an event early
+  leaves Championship points and progression intact. The highest rival and championship events use expansion routes.
 
-### Known bugs / limits
-- Racing AI rivals are kinematic road agents: they follow lanes, not a free racing line. Elimination is
-  time-based (every 30 s), not per lap. Championship venues are fixed.
-- With the Expert preset (steering assist off), the car keeps v1.1's habit of holding a small angle after a tap
-  (intended). Gamepad steering has not been tested with a real controller.
-- The v1.1 car name "Kaze GT-R34X" echoes a real model name; consider renaming it (owner's decision).
-- No known crashes; `npm run build` passes.
+### Audio and interface
 
-### Temporary files
-- The test bench `src/physics/_handling_lab.js` and `src/physics/_v11_baseline.ts` were **deleted at handover**
-  (with the owner's approval); `npm run build` still passes. No other temporary files remain.
-- Not temporary: `.claude/settings.local.json` is the owner's local sandbox setting and is gitignored on purpose.
-  `public/previews/*.webp` are real mode previews.
-- Browser tests used the isolated save `?save=test-v12` (inflated credits). The owner's real save is untouched.
+- `AudioEngine` owns the original five-track Web Audio soundtrack and the separate music mixer.
+  `MusicPlayer` schedules notes and switches styles on a bar boundary. Tracks follow menus, the showroom,
+  cruising and race intensity by default. Opening the soundtrack controls in a menu or Pause allows play,
+  pause, next/previous, shuffle, repeat, and returning to automatic selection.
+- The first actual player gesture unlocks audio. Driving voices fade when leaving a run and the audio
+  context suspends when the tab is hidden. Tunnel reverb, garage and weather ambience, countdowns, nitro,
+  shifts, menu ticks and result cues run through the existing audio mixer.
+- Events has a categorized mode list and actual route previews. Dealership filters and comparison keep
+  one model visible and at most four recent full car models cached. Garage has preview-only edits and a
+  separate purchase confirmation. The HUD offers Full, Minimal and Off and uses dedicated event readouts.
+  The default keyboard bindings and optional remapping are unchanged.
 
+### Persistence and playtesting
+
+- Save v6 adds per-car cosmetic ownership and mastery, a bounded event history, promotion rewards and
+  Championship trophies. `Storage.ts` validates imports before replacing the current save. It keeps the
+  last valid payload under the current slot's `:backup` key. The game preserves a save with a newer
+  version number. Loading an older save never changes the internal IDs of owned cars.
+- Run tests with a unique Chrome profile and a dedicated `?save=...` URL. The local `.qa.local/browser.mjs`
+  harness uses `?save=beyond-midnight-qa` for the `v12-*` suites. Run the local app on port 5333 for dev tests,
+  or run `npm run build` and pass `--production` to exercise the GitHub Pages base path.
+- The latest browser run results, benchmark numbers, screenshot location and open limitations belong in
+  `DEVELOPMENT_PROGRESS.md`. Legacy notes above describe earlier builds.
+
+### Scope limits
+
+AI rivals still use road-relative lanes and seeded driving personalities. They estimate pace from
+curvature and can overtake, but there is no free-line driver model. Championship results rank opponents
+still on the course by their observed race position. Roads remain bounded by barriers, with no open
+junctions or off-road routes. Vehicle and environment art is procedural. The game has a responsive
+interface for smaller displays, with keyboard and controller driving inputs.
+
+### Verified release files
+
+The production build and GitHub Pages base-path check passed. Final Chrome timings
+and the tested scenarios are recorded in `DEVELOPMENT_PROGRESS.md`. The persistent
+QA folder is `~/Downloads/Midnight Unlimited Beyond Midnight QA/`, containing
+116 screenshots, contact sheets and the measured performance JSON.

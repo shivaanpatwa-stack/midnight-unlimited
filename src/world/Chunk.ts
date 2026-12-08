@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng, clamp } from '../core/rng';
-import { BIOMES } from './Biomes';
+import { BIOMES, makeBlend } from './Biomes';
+import { sceneryFor, snowyTree } from './Scenery';
 import { BARRIER, CHUNK_LENGTH, CHUNK_SAMPLES, LANE_WIDTH, ROAD_HALF, Road, STEP, type ChunkInfo, type RoadSample } from './Road';
 import type { WorldMaterials } from './Materials';
 
@@ -83,6 +84,8 @@ let shared: {
   gantrySign: THREE.BufferGeometry;
   portal: THREE.BufferGeometry;
   marker: THREE.BufferGeometry;
+  overpass: THREE.BufferGeometry;
+  bridge: THREE.BufferGeometry;
 } | null = null;
 
 function colorize(g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
@@ -199,7 +202,18 @@ function buildShared() {
     new THREE.BoxGeometry(0.07, 0.34, 0.07).translate(0, 1.12, 0),
     new THREE.BoxGeometry(0.1, 0.12, 0.09).translate(0, 1.24, 0),
   ])!;
-  shared = { pole, head, pool, building, neon, tree, pillar, tank, ramp, rampLights, gantry, gantrySign, portal, marker };
+  const overpass = mergeGeometries([
+    new THREE.BoxGeometry(78, 1.5, 7.6).translate(0, 9.9, 0),
+    new THREE.BoxGeometry(78, 0.7, 0.35).translate(0, 10.9, 3.8),
+    new THREE.BoxGeometry(78, 0.7, 0.35).translate(0, 10.9, -3.8),
+    ...[-17, 17].map((x) => new THREE.BoxGeometry(2.6, 26, 3.4).translate(x, -3.5, 0)),
+  ])!;
+  const bridge = mergeGeometries([-1, 1].flatMap((side) => [
+    new THREE.BoxGeometry(0.62, 12, 0.7).translate(side * 10.0, 5, 0),
+    new THREE.BoxGeometry(0.095, 18.6, 0.095).rotateX(1.01).translate(side * 9.7, 5.5, 8),
+    new THREE.BoxGeometry(0.095, 18.6, 0.095).rotateX(-1.01).translate(side * 9.7, 5.5, -8),
+  ]))!;
+  shared = { pole, head, pool, building, neon, tree, pillar, tank, ramp, rampLights, gantry, gantrySign, portal, marker, overpass, bridge };
 }
 
 /** How far scenery may reach from the barrier: open roads 140 m, circuits 60 m, the short park 28 m. */
@@ -215,7 +229,11 @@ const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _c = new THREE.Color();
-const _c2 = new THREE.Color();
+const groundBlend = makeBlend();
+
+function duneHeight(s: number, d: number, amount: number): number {
+  return amount * Math.min(1, Math.abs(d) / 45) * (2 + 3 * Math.sin(s / 42 + d / 21) + 3 * Math.sin(s / 88 - d / 28));
+}
 
 export class Chunk {
   readonly group = new THREE.Group();
@@ -224,24 +242,29 @@ export class Chunk {
   /** Absolute position of the first sample (chunk local origin). */
   readonly originAbs = new THREE.Vector3();
 
+  private readonly terrainDistances = [new Float32Array(ROWS * 5), new Float32Array(ROWS * 5)];
+  private readonly terrainHeights = [new Float32Array(ROWS * 5), new Float32Array(ROWS * 5)];
   private road = new Ribbon(2, { uvs: true });
   private base = new Ribbon(2);
   private barriers = new Ribbon(14, { colors: true, breaks: [6] });
   private terrainL = new Ribbon(5, { colors: true });
   private terrainR = new Ribbon(5, { colors: true });
   private tunnel = new Ribbon(8, { colors: true, uvs: true });
-  private tunnelLights = new Ribbon(4, { breaks: [1], uvs: true });
+  private tunnelLights = new Ribbon(4, { breaks: [1], uvs: true, colors: true });
 
   private meshes: {
     road: THREE.Mesh; base: THREE.Mesh; barriers: THREE.Mesh; terrainL: THREE.Mesh; terrainR: THREE.Mesh;
     tunnel: THREE.Mesh; tunnelLights: THREE.Mesh; ramp: THREE.Mesh; rampLights: THREE.Mesh; gantry: THREE.Mesh;
     gantrySign: THREE.Mesh; portalIn: THREE.Mesh; portalOut: THREE.Mesh;
+    overpass: THREE.Mesh; bridge: THREE.Mesh;
   };
   private inst: {
     poles: THREE.InstancedMesh; heads: THREE.InstancedMesh; pools: THREE.InstancedMesh; buildings: THREE.InstancedMesh;
     neon: THREE.InstancedMesh; trees: THREE.InstancedMesh; pillars: THREE.InstancedMesh; tanks: THREE.InstancedMesh;
-    markers: THREE.InstancedMesh;
+    markers: THREE.InstancedMesh; landmarks: THREE.InstancedMesh; roadside: THREE.InstancedMesh;
   };
+  private readonly detailMeshes: THREE.InstancedMesh[];
+  private nearDetail: boolean | null = null;
   private buildingSeed: THREE.InstancedBufferAttribute;
   private neonCell: THREE.InstancedBufferAttribute;
 
@@ -268,6 +291,8 @@ export class Chunk {
       rampLights: mk(S.rampLights, mats.rampLights, false),
       gantry: mk(S.gantry, mats.gantry, false, true),
       gantrySign: mk(S.gantrySign, mats.gantrySign, false),
+      overpass: mk(S.overpass, mats.pillar),
+      bridge: mk(S.bridge, mats.pillar),
       portalIn: mk(S.portal, mats.tunnel, true),
       portalOut: mk(S.portal, mats.tunnel, true),
     };
@@ -291,7 +316,11 @@ export class Chunk {
       pillars: im(S.pillar, mats.pillar, CAP.pillars),
       tanks: im(S.tank, mats.tank, CAP.tanks),
       markers: im(S.marker, mats.marker, CAP.markers),
+      landmarks: im(S.building, mats.tree, 20),
+      roadside: im(S.building, mats.tree, 32),
     };
+    const I = this.inst;
+    this.detailMeshes = [I.trees, I.pools, I.poles, I.tanks, I.markers, I.roadside];
     this.inst.pools.renderOrder = 2;
     // Per-instance attributes need a geometry per chunk (cheap clone sharing nothing large).
     const bGeo = S.building.clone();
@@ -317,11 +346,14 @@ export class Chunk {
 
   /** Far chunks drop small details. */
   setDetail(near: boolean): void {
-    for (const mesh of [this.inst.trees, this.inst.pools, this.inst.poles, this.inst.tanks, this.inst.markers]) mesh.visible = near && mesh.count > 0;
+    if (this.nearDetail === near) return;
+    this.nearDetail = near;
+    for (const mesh of this.detailMeshes) mesh.visible = near && mesh.count > 0;
   }
 
   build(index: number, road: Road, origin: THREE.Vector3, density: number): void {
     this.index = index;
+    this.nearDetail = null;
     const info = road.chunkInfo(index);
     this.info = info;
     const def = BIOMES[info.biome];
@@ -332,37 +364,45 @@ export class Chunk {
     const rng = new Rng(info.seed >>> 0);
 
     // ---- per-row ribbons ----
-    const ground = _c.set(def.groundColor);
-    const groundFar = _c2.set(def.groundColor).multiplyScalar(0.55);
+    const ground = new THREE.Color();
+    const groundFar = new THREE.Color();
     const barrierCol = new THREE.Color(0x55565c);
     const reflector = new THREE.Color(0xd09040).multiplyScalar(1.6);
-    const tunnelWall = new THREE.Color(0x958d80);
+    const tunnelWall = new THREE.Color(info.biome === 'tunnels' ? 0x618090 : 0x958d80);
     const tunnelCeil = new THREE.Color(0x40434a);
     const elevatedChunk = info.elevated;
+    const farTunnel = info.biome === 'tunnels' && Math.floor((index + 4) / 6) % 2 === 0;
+    const fixtureColor = new THREE.Color(farTunnel ? 0xa8dfff : 0xffc185).multiplyScalar(2.3);
 
     for (let r = 0; r < ROWS; r++) {
       const smp = road.getSample(i0 + r);
       const ch = Math.cos(smp.heading), sh = Math.sin(smp.heading);
       const rx = -ch, rz = sh; // right vector
       const px = smp.x - ox, pz = smp.z - oz, py = smp.y;
+      const scale = smp.widthScale;
+      const barrier = BARRIER * scale;
+      const blend = road.zones.blendAt(smp.s, groundBlend);
+      ground.set(BIOMES[blend.secondary].groundColor).lerp(groundFar.set(BIOMES[blend.dominant].groundColor), blend.weight);
+      const dune = (blend.dominant === 'desert' ? blend.weight : blend.secondary === 'desert' ? 1 - blend.weight : 0);
+      groundFar.copy(ground).multiplyScalar(0.69);
       const at = (d: number, y: number, rib: Ribbon, c: number) => rib.set(r, c, px + rx * d, y, pz + rz * d);
 
       // Road surface
-      at(-ROAD_HALF, py, this.road, 0);
-      at(ROAD_HALF, py, this.road, 1);
+      at(-ROAD_HALF * scale, py, this.road, 0);
+      at(ROAD_HALF * scale, py, this.road, 1);
       const v = smp.s / 24;
       this.road.setUv(r, 0, 0, v);
       this.road.setUv(r, 1, 1, v);
       // Base under the road (visible beneath elevated sections)
-      at(-BARRIER - 0.4, smp.terrainY - 0.35, this.base, 0);
-      at(BARRIER + 0.4, smp.terrainY - 0.35, this.base, 1);
+      at(-barrier - 0.4, smp.terrainY - 0.35, this.base, 0);
+      at(barrier + 0.4, smp.terrainY - 0.35, this.base, 1);
 
       // Jersey barriers incl. deck fascia (cols 0-6 left, 7-13 right)
       const prof: [number, number][] = [[-0.4, -1.6], [-0.4, 0], [-0.3, 0.3], [-0.12, 0.95], [0.12, 0.95], [0.3, 0.3], [0.4, 0]];
       for (let k = 0; k < 7; k++) {
         const [dd, hh] = prof[k];
-        at(-BARRIER + dd, py + hh, this.barriers, k);
-        at(BARRIER - prof[6 - k][0], py + prof[6 - k][1], this.barriers, 7 + k);
+        at(-barrier + dd, py + hh, this.barriers, k);
+        at(barrier - prof[6 - k][0], py + prof[6 - k][1], this.barriers, 7 + k);
         const isTop = hh > 0.9;
         this.barriers.color(r, k, isTop && k === 4 ? reflector : barrierCol);
         this.barriers.color(r, 7 + k, isTop && k === 2 ? reflector : barrierCol);
@@ -373,29 +413,33 @@ export class Chunk {
       const k = (hNext - hPrev) / (2 * STEP);
       // Loops (circuit / park) bring other parts of the track close: keep the ground strip narrower.
       const sideCap = sideReach(road);
-      const maxInside = Math.abs(k) > 1e-5 ? clamp(0.85 / Math.abs(k) - BARRIER, 18, sideCap) : sideCap;
+      const maxInside = Math.abs(k) > 1e-5 ? clamp(0.85 / Math.abs(k) - barrier, 18, sideCap) : sideCap;
       const dists = [0.45, 4, 16, Math.min(50, sideCap * 0.45), sideCap];
       // Left terrain (cols ordered by increasing d => far left first)
       for (let c = 0; c < 5; c++) {
         let dist = dists[4 - c];
         if (k > 0) dist = Math.min(dist, maxInside * (dist / sideCap) + (c === 4 ? 0.45 : 0));
-        const y = Road.sideProfile(smp, -1, dist) - 0.3 - (dist > 3 ? smp.waterLeft * 4 : 0);
-        at(-BARRIER - dist, y, this.terrainL, c);
+        const y = Road.sideProfile(smp, -1, dist) + duneHeight(smp.s, -dist, dune) - 0.3 - (dist > 3 ? smp.waterLeft * 4 : 0);
+        at(-barrier - dist, y, this.terrainL, c);
         this.terrainL.color(r, c, dist > 40 ? groundFar : ground);
+        this.terrainDistances[0][r * 5 + 4 - c] = dist;
+        this.terrainHeights[0][r * 5 + 4 - c] = y;
       }
       for (let c = 0; c < 5; c++) {
         let dist = dists[c];
         if (k < 0) dist = Math.min(dist, maxInside * (dist / sideCap) + (c === 0 ? 0.45 : 0));
-        const y = Road.sideProfile(smp, 1, dist) - 0.3 - (dist > 3 ? smp.waterRight * 4 : 0);
-        at(BARRIER + dist, y, this.terrainR, c);
+        const y = Road.sideProfile(smp, 1, dist) + duneHeight(smp.s, dist, dune) - 0.3 - (dist > 3 ? smp.waterRight * 4 : 0);
+        at(barrier + dist, y, this.terrainR, c);
         this.terrainR.color(r, c, dist > 40 ? groundFar : ground);
+        this.terrainDistances[1][r * 5 + c] = dist;
+        this.terrainHeights[1][r * 5 + c] = y;
       }
 
       // Tunnel arch
       if (info.tunnel) {
-        const tp: [number, number][] = [[-BARRIER - 0.5, -0.2], [-BARRIER - 0.5, 4.2], [-6.5, 6.8], [-2, 7.3], [2, 7.3], [6.5, 6.8], [BARRIER + 0.5, 4.2], [BARRIER + 0.5, -0.2]];
+        const tp: [number, number][] = [[-barrier - 0.5, -0.2], [-barrier - 0.5, 4.2], [-6.5, 6.8], [-2, 7.3], [2, 7.3], [6.5, 6.8], [barrier + 0.5, 4.2], [barrier + 0.5, -0.2]];
         for (let c = 0; c < 8; c++) {
-          at(tp[c][0], py + tp[c][1], this.tunnel, c);
+          at(tp[c][0], py + (farTunnel && c >= 1 && c <= 6 ? 7.3 : tp[c][1]), this.tunnel, c);
           this.tunnel.color(r, c, c >= 2 && c <= 5 ? tunnelCeil : tunnelWall);
           this.tunnel.setUv(r, c, c / 7, ((index * CHUNK_LENGTH) % 14000 + r * STEP) / 14);
         }
@@ -403,7 +447,10 @@ export class Chunk {
         at(-2.9, py + 7.2, this.tunnelLights, 1);
         at(2.9, py + 7.2, this.tunnelLights, 2);
         at(3.4, py + 7.18, this.tunnelLights, 3);
-        for (let i = 0; i < 4; i++) this.tunnelLights.setUv(r, i, i % 2, ((index * CHUNK_LENGTH) % 14000 + r * STEP) / 14);
+        for (let i = 0; i < 4; i++) {
+          this.tunnelLights.color(r, i, fixtureColor);
+          this.tunnelLights.setUv(r, i, i % 2, ((index * CHUNK_LENGTH) % 14000 + r * STEP) / 14);
+        }
       }
     }
     this.road.commit();
@@ -422,8 +469,14 @@ export class Chunk {
     // ---- portals ----
     const prevInfo = index > 0 ? road.chunkInfo(index - 1) : null;
     const nextInfo = road.chunkInfo(index + 1);
-    this.placeAtS(this.meshes.portalIn, road, index * 200 + 0.5, 0, 0, ox, oz, info.tunnel && !prevInfo?.tunnel);
-    this.placeAtS(this.meshes.portalOut, road, (index + 1) * 200 - 0.5, 0, Math.PI, ox, oz, info.tunnel && !nextInfo.tunnel);
+    this.placeAtS(this.meshes.portalIn, road, index * 200 + 0.5, 0, 0, ox, oz, info.tunnel && !prevInfo?.tunnel, first.widthScale);
+    this.placeAtS(this.meshes.portalOut, road, (index + 1) * 200 - 0.5, 0, Math.PI, ox, oz, info.tunnel && !nextInfo.tunnel, road.getSample(i0 + CHUNK_SAMPLES).widthScale);
+
+    const facadeCrossing = !road.isLoop && !info.tunnel && (info.biome === 'city' || info.biome === 'cyberpunk' || info.biome === 'expressway');
+    const crossingS = index * CHUNK_LENGTH + 145;
+    this.placeAtS(this.meshes.overpass, road, crossingS, 0, 0.24, ox, oz, facadeCrossing && index % 3 === 1);
+    const stayBridge = !road.isLoop && elevatedChunk && (info.biome === 'coastal' || info.biome === 'mountain');
+    this.placeAtS(this.meshes.bridge, road, crossingS - 50, 0, 0, ox, oz, stayBridge);
 
     // ---- ramp ----
     const rmp = info.ramp;
@@ -436,8 +489,8 @@ export class Chunk {
 
     // ---- gantry ----
     const hasGantry = info.gantryS >= 0;
-    this.placeAtS(this.meshes.gantry, road, info.gantryS, 0, 0, ox, oz, hasGantry);
-    this.placeAtS(this.meshes.gantrySign, road, info.gantryS, 0, 0, ox, oz, hasGantry);
+    this.placeAtS(this.meshes.gantry, road, info.gantryS, 0, 0, ox, oz, hasGantry, hasGantry ? road.widthScaleAt(info.gantryS) : 1);
+    this.placeAtS(this.meshes.gantrySign, road, info.gantryS, 0, 0, ox, oz, hasGantry, hasGantry ? road.widthScaleAt(info.gantryS) : 1);
 
     // ---- instanced props ----
     let nPole = 0, nPool = 0, nBld = 0, nNeon = 0, nTree = 0, nPil = 0, nTank = 0, nMark = 0;
@@ -469,14 +522,14 @@ export class Chunk {
       for (let s = rng.range(0, sp); s < 200 && nPole < CAP.poles; s += sp * 0.5) {
         side = -side;
         const sAbs = sAbs0 + s;
-        const d = side * (BARRIER + 0.9);
+        const d = side * (road.barrierAt(sAbs) + 0.9);
         // Arm points toward road: local -X must face the road centre.
         placeProp(I.poles, nPole, sAbs, d, 0, side > 0 ? Math.PI : 0, 1, 1, 1);
         placeProp(I.heads, nPole, sAbs, d, 0, side > 0 ? Math.PI : 0, 1, 1, 1);
         I.heads.setColorAt(nPole, _c.copy(lampCol).multiplyScalar(2.5));
         nPole++;
         if (nPool < CAP.pools) {
-          placeProp(I.pools, nPool, sAbs, side * (BARRIER - 2.9), 0.03 + 0.001 * nPool, 0, 11, 1, 15);
+          placeProp(I.pools, nPool, sAbs, side * (road.barrierAt(sAbs) - 2.9), 0.03 + 0.001 * nPool, 0, 11, 1, 15);
           I.pools.setColorAt(nPool++, _c.copy(lampCol));
         }
       }
@@ -484,8 +537,8 @@ export class Chunk {
 
     // Reflector posts on both barrier tops every 25 m (absolute spacing, so they line up across chunks).
     for (let s = 12.5; s < 200 && nMark + 1 < CAP.markers; s += 25) {
-      placeProp(I.markers, nMark++, sAbs0 + s, -BARRIER, 0, 0, 1, 1, 1);
-      placeProp(I.markers, nMark++, sAbs0 + s, BARRIER, 0, 0, 1, 1, 1);
+      placeProp(I.markers, nMark++, sAbs0 + s, -road.barrierAt(sAbs0 + s), 0, 0, 1, 1, 1);
+      placeProp(I.markers, nMark++, sAbs0 + s, road.barrierAt(sAbs0 + s), 0, 0, 1, 1, 1);
     }
 
     // Elevated pillars
@@ -505,11 +558,12 @@ export class Chunk {
         let s = rng.range(0, 10);
         while (s < 200 && nBld < CAP.buildings) {
           const w = rng.range(10, 26);
+          if (s + w > CHUNK_LENGTH - 3) break;
           const sAbs = sAbs0 + s + w / 2;
           s += w + rng.range(2, 14) / def.buildings;
           if (!rng.chance(def.buildings * density)) continue;
           const depth = rng.range(12, 30);
-          const near = info.biome === 'city' ? 4 : 8;
+          const near = road.isCircuit ? 28 : info.biome === 'city' ? 13 : 10;
           const dist = near + rng.range(0, 18) + depth / 2;
           if (dist + depth / 2 > sideReach(road)) continue;
           // Avoid the inside of bends.
@@ -517,16 +571,16 @@ export class Chunk {
           const kk = (hB - hA) / 40;
           if (kk * -side > 0 && Math.abs(kk) > 1e-4 && dist + depth > 0.7 / Math.abs(kk)) continue;
           const smp = sampleNear(road, sAbs);
-          const baseY = Road.sideProfile(smp, side, dist) - 1.2;
+          const baseY = this.terrainAt(sAbs, side, dist) - 0.95;
           const [h0, h1] = def.buildingHeight;
           let h = h0 + (h1 - h0) * rng.next() * rng.next();
           if (smp.elevation > 6) h = Math.max(h, smp.elevation + 8 + rng.range(0, 20));
-          placeProp(I.buildings, nBld, sAbs, side * (BARRIER + dist), 0, 0, depth, h, w, baseY);
+          placeProp(I.buildings, nBld, sAbs, side * (road.barrierAt(sAbs) + dist), 0, 0, depth, h, w, baseY);
           const facadeSeed = rng.next() * 100;
           this.buildingSeed.setX(nBld++, facadeSeed);
           if (h > 28 && nBld < CAP.buildings && rng.chance(0.74)) {
             const crown = rng.range(0.11, 0.26) * h;
-            placeProp(I.buildings, nBld, sAbs, side * (BARRIER + dist), 0, 0, depth * 0.63, crown, w * 0.64, baseY + h - 0.1);
+            placeProp(I.buildings, nBld, sAbs, side * (road.barrierAt(sAbs) + dist), 0, 0, depth * 0.63, crown, w * 0.64, baseY + h - 0.1);
             this.buildingSeed.setX(nBld++, facadeSeed + 0.7);
           }
           // Neon sign on the face toward the road.
@@ -534,21 +588,22 @@ export class Chunk {
             const tall = rng.chance(0.4);
             const sw = tall ? 3 : rng.range(4, 7), shh = tall ? 7 : sw * 0.6;
             const sy = Math.min(h - shh, rng.range(3, 14) + (smp.elevation > 6 ? smp.elevation : 0));
-            placeProp(I.neon, nNeon, sAbs + rng.range(-w / 3, w / 3), side * (BARRIER + dist - depth / 2 - 0.15), 0, side > 0 ? Math.PI / 2 : -Math.PI / 2, sw, shh, 1, baseY + sy + shh / 2);
+            placeProp(I.neon, nNeon, sAbs + rng.range(-w / 3, w / 3), side * (road.barrierAt(sAbs) + dist - depth / 2 - 0.15), 0, side > 0 ? Math.PI / 2 : -Math.PI / 2, sw, shh, 1, baseY + sy + shh / 2);
             // Plane faces +Z by default; rotate so it faces the road.
-            this.neonCell.setX(nNeon, rng.int(0, 15));
+            this.neonCell.setX(nNeon, rng.int(0, 15) + (info.biome === 'cyberpunk' ? 16 : 0));
             nNeon++;
           }
           // Industrial tanks between buildings
           if (info.biome === 'industrial' && nTank < CAP.tanks && rng.chance(0.4)) {
             const r = rng.range(4, 8);
-            placeProp(I.tanks, nTank++, sAbs + w, side * (BARRIER + dist + 6), 0, 0, r, rng.range(6, 14), r, baseY);
+            placeProp(I.tanks, nTank++, sAbs + w, side * (road.barrierAt(sAbs) + dist + 6), 0, 0, r, rng.range(6, 14), r, baseY);
           }
         }
       }
     }
 
     // Trees
+    I.trees.geometry = info.biome === 'snow' ? snowyTree() : shared!.tree;
     if (!info.tunnel && def.trees > 0) {
       const count = Math.floor(CAP.trees * def.trees * density);
       for (let t = 0; t < count && nTree < CAP.trees; t++) {
@@ -556,17 +611,46 @@ export class Chunk {
         const water = road.sampleField(sAbs0 + 100, side < 0 ? 'waterLeft' : 'waterRight');
         if (water > 0.4) continue;
         const sAbs = sAbs0 + rng.range(0, 200);
-        const dist = 3 + rng.range(0, 1) * rng.range(0, 70);
+        const dist = (road.isCircuit ? 23 : 3) + rng.range(0, 1) * rng.range(0, 70);
         if (dist > sideReach(road)) continue;
         const hA = road.pointAt(sAbs - 15, tmpPt).heading, hB = road.pointAt(sAbs + 15, tmpPt).heading;
         const kk = (hB - hA) / 30;
         if (kk * -side > 0 && Math.abs(kk) > 1e-4 && dist > 0.7 / Math.abs(kk) - BARRIER) continue;
-        const smp = sampleNear(road, sAbs);
         const sc = rng.range(0.7, 1.6);
-        placeProp(I.trees, nTree++, sAbs, side * (BARRIER + 1 + dist), -0.3, rng.range(0, 6), sc, sc * rng.range(0.9, 1.3), sc, Road.sideProfile(smp, side, dist + 1));
+        placeProp(I.trees, nTree++, sAbs, side * (road.barrierAt(sAbs) + 1 + dist), -0.32, rng.range(0, 6), sc, sc * rng.range(0.9, 1.3), sc, this.terrainAt(sAbs, side, dist + 1));
       }
     }
 
+    const scenery = sceneryFor(road.isCircuit ? 'motorsport' : info.biome);
+    const fillScenery = (mesh: THREE.InstancedMesh, kind: 'landmark' | 'roadside'): number => {
+      if (!scenery || (info.tunnel && (info.biome !== 'tunnels' || kind === 'landmark'))) return 0;
+      const prop = scenery[kind];
+      mesh.geometry = prop.geometry;
+      const rnd = new Rng((info.seed ^ (kind === 'landmark' ? 4231 : 8167)) >>> 0);
+      const edge = kind === 'landmark' ? 22 : 8;
+      let count = 0;
+      for (let z = edge + rnd.range(0, prop.spacing * 0.32); z < CHUNK_LENGTH - edge; z += prop.spacing / Math.max(0.65, density)) {
+        const s = sAbs0 + z;
+        const sample = sampleNear(road, s);
+        const h0 = road.pointAt(s - 10, tmpPt).heading;
+        const h1 = road.pointAt(s + 10, tmpPt).heading;
+        const curvature = (h1 - h0) / 20;
+        for (const side of [-1, 1] as const) {
+          if (count >= mesh.instanceMatrix.count) return count;
+          if ((side < 0 ? sample.waterLeft : sample.waterRight) > 0.4 || (kind === 'landmark' && rnd.chance(0.29))) continue;
+          if (road.isCircuit && side !== (kind === 'landmark' ? -1 : 1)) continue;
+          const off = prop.offset + rnd.range(0, prop.spread);
+          if (-side * curvature > 0 && off + road.barrierAt(s) + 13 > 0.72 / Math.abs(curvature)) continue;
+          const sc = info.tunnel ? 1 : rnd.range(0.82, 1.24);
+          const y = info.tunnel ? sample.y : this.terrainAt(s, side, off) - 0.70;
+          const facing = road.isCircuit && side > 0 ? Math.PI : 0;
+          placeProp(mesh, count++, s, side * (road.barrierAt(s) + off), 0, facing, sc, sc, sc, y);
+        }
+      }
+      return count;
+    };
+    const landmarks = fillScenery(I.landmarks, 'landmark');
+    const roadside = fillScenery(I.roadside, 'roadside');
     const fin = (m: THREE.InstancedMesh, n: number) => {
       m.count = n;
       m.instanceMatrix.needsUpdate = true;
@@ -583,11 +667,31 @@ export class Chunk {
     fin(I.pillars, nPil);
     fin(I.tanks, nTank);
     fin(I.markers, nMark);
+    fin(I.landmarks, landmarks);
+    fin(I.roadside, roadside);
     this.buildingSeed.needsUpdate = true;
     this.neonCell.needsUpdate = true;
 
     this.applyOrigin(origin);
     this.group.visible = true;
+  }
+
+  private terrainAt(s: number, side: -1 | 1, distance: number): number {
+    const row = clamp((s - this.index * CHUNK_LENGTH) / STEP, 0, CHUNK_SAMPLES);
+    const before = Math.min(CHUNK_SAMPLES - 1, Math.floor(row));
+    const gridSide = side === -1 ? 0 : 1;
+    const offsets = this.terrainDistances[gridSide], heights = this.terrainHeights[gridSide];
+    const height = (line: number) => {
+      const start = line * 5;
+      for (let i = start + 1; i < start + 5; i++) {
+        if (offsets[i] < distance) continue;
+        const t = clamp((distance - offsets[i - 1]) / Math.max(0.01, offsets[i] - offsets[i - 1]), 0, 1);
+        return heights[i - 1] + (heights[i] - heights[i - 1]) * t;
+      }
+      return heights[start + 4];
+    };
+    const a = height(before);
+    return a + (height(before + 1) - a) * (row - before);
   }
 
   private placeAtS(m: THREE.Mesh, road: Road, s: number, d: number, yaw: number, ox: number, oz: number, visible: boolean, sx = 1, sy = 1, sz = 1): void {

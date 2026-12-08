@@ -247,3 +247,86 @@ Temporary / must-fix before any commit:
   checks only level + price. Next save version is 6.
 - Temporary test files `src/physics/_handling_lab.js` and `src/physics/_v11_baseline.ts` were deleted with the
   owner's approval; the build still passes. (The earlier "DELETE …" line under "Status at pause" is done.)
+
+## Beyond Midnight completion — current work
+
+Checkpoint `1b76f6f` on `v1.2-expansion` was clean at takeover. The handoff's earlier “nothing committed” entry predates that checkpoint. Both handling lab files are absent. Baseline Chrome loaded the live showroom in a new profile and named QA save with no browser errors. Its one-shot 59.7 FPS display is not a gameplay benchmark.
+
+- [x] Read the handoff, repository rules, history and current implementation. Baseline showroom launched.
+- [x] Phase 4: 10 target environments plus two retained legacy routes, road streaming, weather and time of day.
+- [x] Phase 5: compatible cosmetic ownership and previews, five divisions, history, mastery, economy and save migration.
+- [x] Phase 6: music controls and audio cues, navigation, dealership, garage, career, HUD and results integration.
+- [x] Phase 7: verified build, vehicle and event matrix, weather, legacy saves, static base path, five-minute soak and persistent screenshot export.
+
+### Phase 4 milestone
+
+- [x] Added Copper Basin, Whiteglass Range, New Meridian, Undercity Link and Vesper Raceway. Expanded Kogane Neon District, Moonwake Coast, Hoshimine Alpine Pass, Bayside Industrial and Cedar Forest with dedicated instanced scenery. Retained Wangan Highway and Shuto Expressway.
+- [x] Added blended road widths, coastal/alpine bridges, city elevation, tunnel sections, daylight profiles, six weather conditions, a fourteen-minute optional day/night cycle and GPU snow particles.
+- [x] Chrome at 1280 × 720 launched and keyboard-drove all ten target environments. Expected weather, time and zero civilian traffic were checked in each, with the tunnel state checked in Undercity Link. No console errors. Captures currently in the isolated QA output.
+- [x] Production build passed. Full streaming, render quality and longer performance checks are part of Phase 7.
+
+### Phase 5 and 6 milestone
+
+- [x] Added visible molded aero parts, two wheel designs, division liveries, adjustable stance, fictional plates and exhaust or EV rear trim. The showroom uses the same 3D model and parts as the active car.
+- [x] Added per-car appearance ownership and purchase confirmation with transient preview, undo, reset, and stocked studio presets. Existing options and equipped looks carry forward.
+- [x] Added five requirement-based divisions, division challenges and cosmetic rewards, a Championship calendar per division, standings, trophies, mastery, bounded event history, records, achievements and a career completion percentage.
+- [x] Added save v6 with a previous-valid-save backup. Kept `kaze-gt` while renaming the visible model Kaze Nightjar. Also changed Ironclad's visible name to Ironclad 69 Valiant.
+- [x] Wired the five-track procedural soundtrack, menu and garage themes, audio controls, track transitions, tunnel acoustics, ambience and event cues.
+- [x] Added Events navigation, route previews, career detail views, dealership filters and cosmetic ownership labels. All 17 modes reached results and restarted in the accelerated Chrome sweep. A complete four-round series advanced and tallied points. Early termination no longer advances the series. Targeted skill runs and fresh-profile recovery passed the Phase 7 checks below.
+
+### Phase 7 verification
+
+**Production compatibility**
+
+- `npm run build` passed. The automated browser served the production bundle under `/midnight-unlimited/` and loaded all twelve bundled environment images. The Pages workflow and dependency files are unchanged.
+- The tests used isolated Chrome profiles and `?save=beyond-midnight-qa`. They verified the normal career key was absent throughout.
+- Import through Settings restored the v1 example's owned car, paint, Stage 3 engine, distance, mph setting and custom acceleration key. V5 migration preserved credits, XP, owned cars, appearance, engine tier, multiple record keys and steering sensitivity. V6 purchase ownership survived reload and recovery from a corrupt primary. An invalid import left the current career intact. The Settings JSON export and Photo Mode PNG download both worked.
+
+**Vehicles, controls and economy**
+
+- All 24 cars rendered in both Dealership and Garage. Each received the same multi-part preview, including a plate, wheel design, body parts, ride height, headlight color and underglow. The preview left the stored look unchanged. The model cache held at most four cars.
+- Real browser keyboard events tested acceleration, steering and braking in all 24. Grip, Balanced and Drift entered and recovered from Shift drift. W/Q, E, Shift, Space, C, V, R and Escape were exercised. Repeated restarts preserved the selected route seed. A 0.28-second tap at 101, 162 and 227 km/h moved the starter 3.49–3.54 m in Casual and 3.84–3.91 m in Arcade after settling. The sensitivity test produced ordered changes at 55%, 145% and 195%.
+- Verified cosmetic confirmation, a one-time credit deduction, undo, equipped and owned states, and re-equipping without a second charge. A division-locked vehicle was rejected and a high-division car already owned in the v5 fixture remained available. Zen grants zero career rewards even with a promotion waiting to be claimed.
+
+**Modes and opponents**
+
+- All 17 modes reached a result in production Chrome, paused without advancing time, resumed and restarted. Targeted winning runs cleared all 10 Checkpoint Rush markers, scored 30/30 in Precision, scored 10,236 in Gymkhana and completed all three Arcade objectives. Survival reached 120 seconds. Drag took both a timed launch and a jump start and ended correctly on timeout.
+- A four-round series progressed through 10, 20 and 30 points before the final. The result awarded the championship and closed the series. An early end left the series untouched. Elimination listed all six drivers, including drivers out of the running.
+- Tested all six personalities and four AI levels in the browser. Mean speed at the measured circuit point rose from 58.9 m/s on Easy to 78.9 m/s on Expert. Sampled AI movement was continuous. Off, Low, Medium, High and Heavy averaged 0, 3, 6, 11.45 and 15.1 civilian cars on the seeded traffic route.
+- Ten target routes were keyboard-driven. Final screenshots cover all twelve selectable routes. The run menu applied snow and Sunrise and the dynamic clock subsequently advanced to Daytime. Clear, Overcast, both rain levels, Fog and Snow rendered in the route checks.
+
+**Streaming and audio**
+
+- The production stress test sampled six locations from 2.5 to 150 km after placing the test car at each checkpoint. At the farther checkpoints the road held 851 samples and 10 of 11 chunks remained active. Adjacent asphalt edges agreed within 1 mm. The car could reverse to the retained-road boundary and stopped smoothly there.
+- Chrome confirmed real audio signal on the Music bus, both track directions, play/pause, shuffle, repeat and Auto. Music and the three other mix sliders worked independently. Checked menu and paused playback, the garage theme, and export of the chosen audio settings.
+
+**Frame timing at 1280 × 720**
+
+Production Chrome, heavy rain in Kogane Neon District, Medium traffic, adaptive resolution disabled. The sample was 12 seconds on Medium and 9 seconds each on Low and High. CPU render submission and GPU render data are in milliseconds.
+
+| Preset | Median FPS | Frame time, 95th percentile | Median CPU submit | Median GPU render | Draw calls at end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Low | 59.9 | 16.7 ms | 2.30 ms | 1.21 ms | 154 |
+| Medium | 59.9 | 16.8 ms | 1.90 ms | 2.87 ms | 216 |
+| High | 59.9 | 16.7 ms | 2.00 ms | 4.14 ms | 207 |
+
+Medium's slowest measured frame was 33.3 ms. Low used 55,348 triangles and 36 textures at the last sample. Medium used 86,292 triangles and 38 textures, and High used 93,378 triangles and 38 textures. Draw calls vary with scenery and which objects fall within the camera's view. The source JSON includes percentile GPU timings, browser memory counters and resource snapshots.
+
+**Verification boundaries**
+
+Chrome was the browser used for this pass. Safari, Firefox and physical gamepad play remain unverified. Browser keyboard events and scripted drivers were both used. The 150 km result is a chunk and geometry stress test with placed checkpoints. The real-time soak is reported separately.
+
+**Real-time streaming soak**
+
+Headless Chrome 158 reported Apple M6 Metal rendering with direct GPU timer queries. A five-minute Medium drive covered 16.45 km. All ten 30-second samples reported about 60 FPS, 10 active chunks out of 11 and 38 GPU textures. Sampled JavaScript heap fluctuated between 15.0 and 21.5 MB. Tracked geometries increased from 152 to 193 as more scenery appeared, then reached 197 by the final 150 km stress checkpoint. Road samples stayed between 652 and 1,052 during the real-time drive. The browser reported no exceptions or shader errors.
+
+**Career and capture sign-off**
+
+- Tested each division's displayed rank and purchase requirements. A Legend-level fixture selected the Rookie series, carried it through an export and import, then won the Rookie trophy. The four results accumulated 25.3 km of mastery distance and four finishes. The Crown Run challenge stayed locked during the Rookie series.
+- Saved 116 screenshots in `~/Downloads/Midnight Unlimited Beyond Midnight QA/`. The folder contains 12 landscapes, 24 Garage vehicle previews, 24 Dealership vehicle views, 34 mode HUD and result views, and 22 interface and test views. Contact sheets and the raw performance JSON are alongside them. The copied file set and sizes match the QA originals.
+- Production build and `git diff --check` are clean. The tested feature set is local on `v1.2-expansion`, based on checkpoint `1b76f6f`.
+
+**Remaining limits**
+
+- Safari, Firefox, physical gamepads and a hands-on audio mix review remain unverified. The audio test confirmed output and controls in Chrome. The fleet audit checked each vehicle's default model and one expanded cosmetic configuration. It did not exhaustively render every option combination.
+- Roads stream forward with a bounded reverse window, and rivals use road-relative lanes. Five division calendars and trophies are available. The roster rotates driver cars and styles across calendars, while the named rival ladder supplies separate opponents.

@@ -7,9 +7,9 @@ export type RunMode =
 export type ModeCategory = 'free' | 'competitive' | 'skill' | 'career';
 export const MODE_CATEGORIES: Record<ModeCategory, { name: string; detail: string }> = {
   free: { name: 'Free Drive', detail: 'No pressure: cruise, explore and set your own conditions.' },
-  competitive: { name: 'Competitive', detail: 'Race AI drivers: sprints, circuits, eliminations and drags.' },
+  competitive: { name: 'Competitive Racing', detail: 'Race AI drivers: sprints, circuits, eliminations and drags.' },
   skill: { name: 'Skill Challenges', detail: 'Beat targets: drifting, jumps, gates, checkpoints and survival.' },
-  career: { name: 'Career', detail: 'Rival ladder and championship series.' },
+  career: { name: 'Career Events', detail: 'Rival ladder and championship series.' },
 };
 
 export const RUN_MODES = {
@@ -69,6 +69,8 @@ export interface RunStatus {
 
 export interface RunResult extends RunStatus {
   success: boolean;
+  completed: boolean;
+  promotion?: string;
   distance: number;
   score: number;
   topSpeedKmh: number;

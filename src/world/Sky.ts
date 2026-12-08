@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { glowTexture, mountainTexture, skylineTexture } from './Textures';
+import { SKY_LIGHT, type SessionClock } from './Atmosphere';
 import { Rng } from '../core/rng';
 
 const skyVert = /* glsl */ `
@@ -19,12 +20,21 @@ uniform vec3 uTop;
 uniform vec3 uHorizon;
 uniform vec3 uGlow;
 uniform float uGlowAmt;
+uniform vec3 uSun;
+uniform vec3 uSunColor;
+uniform float uSunStrength;
+uniform float uClouds;
 varying vec3 vDir;
 void main() {
   float h = clamp(vDir.y, -0.2, 1.0);
   vec3 col = mix(uHorizon, uTop, pow(smoothstep(-0.05, 0.6, h), 0.7));
   // city light pollution glow at the horizon
   col += uGlow * uGlowAmt * exp(-abs(h) * 9.0);
+  vec3 dir = normalize(vDir);
+  float haze = sin(dir.x * 13.0 + dir.z * 14.0) * cos(h * 24.0 + dir.z * 6.0);
+  col = mix(col, uHorizon * (0.71 + haze * 0.12), uClouds * 0.46);
+  float d = dot(dir, uSun);
+  col += uSunColor * uSunStrength * (smoothstep(0.99975, 0.99988, d) * 4.0 + pow(max(d, 0.0), 72.0) * 0.32);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -42,6 +52,7 @@ export class Sky {
   readonly moon: THREE.Sprite;
   readonly water: THREE.Mesh;
   private skylineTarget = 1;
+  private scratchColor = new THREE.Color();
   private mountainTarget = 0.3;
 
   constructor(waterMat: THREE.Material) {
@@ -55,6 +66,10 @@ export class Sky {
         uHorizon: { value: new THREE.Color(0x1a1238) },
         uGlow: { value: new THREE.Color(0x4c3b62) },
         uGlowAmt: { value: 0.5 },
+        uSun: { value: new THREE.Vector3() },
+        uSunColor: { value: new THREE.Color() },
+        uSunStrength: { value: 0 },
+        uClouds: { value: 0 },
       },
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 16), this.skyMat);
@@ -128,17 +143,26 @@ export class Sky {
   }
 
   /** Follow the camera and blend layer visibility. */
-  update(camera: THREE.Camera, dt: number, fogColor: THREE.Color, rain: number): void {
+  update(camera: THREE.Camera, dt: number, fogColor: THREE.Color, clouds: number, clock: SessionClock): void {
     this.group.position.copy(camera.position);
     const k = 1 - Math.exp(-0.5 * dt);
     this.skylineMat.opacity += (this.skylineTarget - this.skylineMat.opacity) * k;
     this.mountainMat.opacity += (this.mountainTarget - this.mountainMat.opacity) * k;
     this.skyline.visible = this.skylineMat.opacity > 0.02;
     this.mountains.visible = this.mountainMat.opacity > 0.02;
-    (this.skyMat.uniforms.uHorizon.value as THREE.Color).copy(fogColor).multiplyScalar(1.6);
-    this.skyMat.uniforms.uGlowAmt.value = 0.16 + this.skylineMat.opacity * 0.39;
+    const u = this.skyMat.uniforms;
+    const a = SKY_LIGHT[clock.from], b = SKY_LIGHT[clock.to];
+    (u.uTop.value as THREE.Color).set(a.top).lerp(this.scratchColor.set(b.top), clock.blend);
+    (u.uHorizon.value as THREE.Color).copy(fogColor).multiplyScalar(1.6);
+    u.uGlowAmt.value = (0.16 + this.skylineMat.opacity * 0.39) * (1 - clock.daylight);
+    u.uClouds.value = clouds;
+    const angle = (clock.hour - 6) * Math.PI / 12;
+    u.uSun.value.set(Math.cos(angle) * 0.95, Math.max(0.055, Math.sin(angle) * 0.85), 0.52).normalize();
+    u.uSunColor.value.set(a.sun).lerp(this.scratchColor.set(b.sun), clock.blend);
+    u.uSunStrength.value = clock.daylight * (1 - clouds * 0.86);
     const sm = this.stars.material as THREE.PointsMaterial;
-    sm.opacity = 0.9 * (1 - rain * 0.85);
-    (this.moon.material as THREE.SpriteMaterial).opacity = 1 - rain * 0.8;
+    sm.opacity = 0.9 * (1 - clouds * 0.9) * (1 - Math.min(1, clock.daylight * 3));
+    (this.moon.material as THREE.SpriteMaterial).opacity = sm.opacity;
+    this.stars.visible = this.moon.visible = sm.opacity > 0.02;
   }
 }

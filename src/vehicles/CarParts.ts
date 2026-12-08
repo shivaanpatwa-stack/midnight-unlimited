@@ -138,6 +138,15 @@ export function rimGeometry(design: WheelDesign, r: number, width = 0.26): THREE
       for (let i = 0; i < 5; i++) parts.push(spokeGeom(rr * 0.62, rr * 0.8, 0.03, 0.05, 0.006, 0.0, (i / 5) * Math.PI * 2 + 0.3, 0.6));
       break;
     }
+    case 'forged8':
+      for (let i = 0; i < 8; i++) parts.push(spokeGeom(hubR * 0.75, out, 0.054, 0.035, 0.01, 0.027, i * Math.PI / 4, 0.24));
+      break;
+    case 'rally-disc': {
+      const face = [new THREE.Vector2(hubR, -0.022), new THREE.Vector2(rr * 0.7, -0.018), new THREE.Vector2(rr * 0.77, 0)];
+      parts.push(new THREE.LatheGeometry(face, 32).rotateZ(-Math.PI / 2));
+      for (let i = 0; i < 12; i++) parts.push(spokeGeom(rr * 0.69, out, 0.025, 0.024, 0.009, 0.018, i * Math.PI / 6));
+      break;
+    }
     case 'split6':
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;

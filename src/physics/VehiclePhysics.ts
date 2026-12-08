@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { clamp, damp, smoothstep } from '../core/rng';
 import { ASSIST_TUNING, DIFFICULTY_ASSISTS, type AssistTuning, type DrivingAssists } from '../core/Settings';
 import type { DriveInput } from '../input/InputManager';
-import { BARRIER, Road } from '../world/Road';
+import { Road } from '../world/Road';
 import type { HandlingStats } from '../vehicles/VehicleDefs';
 import { HANDLING_PRESETS, type HandlingPreset } from './Handling';
 
@@ -69,6 +69,7 @@ export class VehiclePhysics {
   private perfectShift = 0;
   /** Grip multiplier from the surface (oil, gravel). 1 = normal. Set by the game each step. */
   surfaceGrip = 1;
+  weatherGrip = 1;
   nitro = 0;
   nitroActive = false;
   jumpCooldown = 0;
@@ -306,7 +307,7 @@ export class VehiclePhysics {
       this.yawRate += (yawTarget - this.yawRate) * damp(respond - 4 * db, dt);
 
       // ---------- lateral grip ----------
-      const wet = (1 - 0.17 * this.surfaceWetness) * this.surfaceGrip;
+      const wet = (1 - 0.17 * this.surfaceWetness) * this.surfaceGrip * this.weatherGrip;
       let normalGrip = st.grip * h.gripMul * wet;
       if (as.stability) {
         // Extra grip in normal driving, more the further the car starts to slide.
@@ -358,10 +359,20 @@ export class VehiclePhysics {
     this.roadS = this.proj.s;
     this.roadD = this.proj.d;
     const p = this.road.pointAt(this.roadS, this.pt);
+    if (this.roadS <= this.road.backtrackLimit) {
+      const behind = (this.pos.x - p.x) * p.fx + (this.pos.z - p.z) * p.fz;
+      if (behind < 0) {
+        this.pos.x -= behind * p.fx;
+        this.pos.z -= behind * p.fz;
+        const reverse = Math.min(0, this.vel.x * p.fx + this.vel.z * p.fz);
+        this.vel.x -= reverse * p.fx;
+        this.vel.z -= reverse * p.fz;
+      }
+    }
     // Effective half extent depends on the car's angle to the road.
     const rel = this.yaw - p.heading;
     const ext = Math.abs(Math.cos(rel)) * this.halfWidth + Math.abs(Math.sin(rel)) * this.halfLength;
-    const limit = BARRIER - 0.4 - ext;
+    const limit = this.road.barrierAt(this.roadS) - 0.4 - ext;
     this.wallContact += dt;
     if (Math.abs(this.roadD) > limit && this.pos.y - p.y < 1.4) {
       const side = Math.sign(this.roadD);

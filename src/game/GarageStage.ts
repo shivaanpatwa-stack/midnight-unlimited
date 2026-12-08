@@ -133,7 +133,7 @@ export class GarageStage {
     this.carMount.add(car.root);
     car.root.position.set(0, 0, 0);
     car.root.rotation.set(0, 0, 0);
-    car.body.position.set(0, 0, 0);
+    car.body.position.set(0, car.rideOffset, 0);
     car.body.rotation.set(0, 0, 0);
     car.root.visible = true;
     car.setLights(0, this.view === 'lights');

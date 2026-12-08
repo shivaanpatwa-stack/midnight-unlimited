@@ -1,3 +1,4 @@
+import type { ActiveWeather } from '../world/Atmosphere';
 /**
  * Typed gameplay event bus. Phase 2 systems (UI, progression, audio, missions)
  * subscribe here instead of reaching into engine internals.
@@ -27,7 +28,7 @@ export interface GameEvents {
   'customization:change': { vehicleId: string };
   'biome:change': { biome: BiomeId; name: string };
   'score:change': { total: number };
-  'weather:change': { raining: boolean };
+  'weather:change': { raining: boolean; weather: ActiveWeather };
   'milestone': { distanceKm: number };
   /** quality: 1 perfect manual shift, 0 other manual shift, -1 automatic. */
   'gear:shift': { gear: number; up: boolean; quality: number };

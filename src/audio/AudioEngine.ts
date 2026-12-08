@@ -7,7 +7,8 @@
  * click / key handler.
  */
 import type { EngineSound, EngineVoice } from '../vehicles/VehicleDefs';
-import { clamp } from '../core/rng';
+import { Rng, clamp } from '../core/rng';
+import { MusicPlayer, MUSIC_TRACKS, type MusicAction, type MusicStatus, type MusicStyle } from './Music';
 
 export interface EngineAudioState {
   rpm: number; // 0..1
@@ -18,6 +19,7 @@ export interface EngineAudioState {
   airborne: boolean;
   rain: number;
   tunnel: number;
+  snow: number;
 }
 
 interface Voicing {
@@ -72,11 +74,27 @@ export class AudioEngine {
   private effectsBus!: GainNode;
   /** Wind, rain and other environment sound (Settings → Ambience). */
   private ambienceBus!: GainNode;
-  /** Music (Settings → Music). Nothing plays on it yet; the v1.2 music arrives in Phase 6. */
+  /** Independent soundtrack controls. */
   private musicBus!: GainNode;
   private ambienceLevel = 0.7;
   private musicLevel = 0.45;
   private rainGain!: GainNode;
+  private roomWash!: GainNode;
+  private tunnelSend!: GainNode;
+  private driveBus!: GainNode;
+  private music: MusicPlayer | null = null;
+  private track = 0;
+  private theme: MusicStyle = 'menu';
+  private musicEnabled = true;
+  private shuffle = false;
+  private repeat = false;
+  private followScene = true;
+  private nextTrackAt = 0;
+  private scene: 'menu' | 'garage' | 'drive' | 'quiet' = 'menu';
+  private lastNitro = false;
+  private lastTick = 0;
+  private nextMenuTick = 0;
+  private readonly playlistRng = new Rng(Date.now());
   private engineLevel = 0.85;
   private effectsLevel = 0.8;
   private nitroGain!: GainNode;
@@ -91,7 +109,7 @@ export class AudioEngine {
 
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
       return;
     }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -111,6 +129,22 @@ export class AudioEngine {
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = this.musicLevel;
     this.musicBus.connect(this.master);
+    this.music = new MusicPlayer(ctx, this.musicBus, 7129);
+    this.driveBus = ctx.createGain();
+    this.driveBus.gain.value = this.scene === 'drive' ? 1 : 0;
+    this.driveBus.connect(this.master);
+    const tunnel = ctx.createConvolver();
+    const impulse = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 0.85), ctx.sampleRate);
+    const impulseRng = new Rng(9584);
+    for (let channel = 0; channel < 2; channel++) {
+      const samples = impulse.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) samples[i] = (impulseRng.next() * 2 - 1) * (1 - i / samples.length) ** 5;
+    }
+    tunnel.buffer = impulse;
+    this.tunnelSend = ctx.createGain();
+    this.tunnelSend.gain.value = 0;
+    this.tunnelSend.connect(tunnel).connect(this.driveBus);
+    this.selectTrack(this.track);
 
     // White noise buffer shared by noise voices.
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -125,7 +159,8 @@ export class AudioEngine {
     this.engineGain.gain.value = 0;
     this.engineDuck = ctx.createGain();
     this.lopeGain = ctx.createGain();
-    this.engineFilter.connect(this.lopeGain).connect(this.engineDuck).connect(this.engineGain).connect(this.master);
+    this.engineFilter.connect(this.lopeGain).connect(this.engineDuck).connect(this.engineGain).connect(this.driveBus);
+    this.engineGain.connect(this.tunnelSend);
     for (let i = 0; i < 3; i++) {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
@@ -148,7 +183,7 @@ export class AudioEngine {
     this.whineOsc.start();
     this.applyVoicing();
 
-    const loopNoise = (filterType: BiquadFilterType, freq: number, q: number, bus: GainNode = this.effectsBus) => {
+    const loopNoise = (filterType: BiquadFilterType, freq: number, q: number, bus: GainNode = this.effectsBus, moving = true) => {
       const src = ctx.createBufferSource();
       src.buffer = this.noise;
       src.loop = true;
@@ -159,6 +194,7 @@ export class AudioEngine {
       const g = ctx.createGain();
       g.gain.value = 0;
       src.connect(f).connect(g).connect(bus);
+      if (moving) g.connect(this.tunnelSend);
       src.start();
       return [f, g] as const;
     };
@@ -167,6 +203,96 @@ export class AudioEngine {
     const [, ng] = loopNoise('highpass', 2500, 0.5);
     this.nitroGain = ng;
     [, this.rainGain] = loopNoise('bandpass', 1900, 0.55, this.ambienceBus);
+    [, this.roomWash] = loopNoise('lowpass', 145, 1.25, this.ambienceBus, false);
+    this.setScene(this.scene, this.theme);
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+  }
+
+  setScene(scene: 'menu' | 'garage' | 'drive' | 'quiet', theme: MusicStyle): void {
+    const changed = theme !== this.theme;
+    this.theme = theme;
+    this.scene = scene;
+    if (changed && this.followScene) this.selectTrack(MUSIC_TRACKS.findIndex((track) => track.id === theme));
+    this.music?.setIntensity(scene === 'drive' ? 0.64 : scene === 'garage' ? 0.39 : 0.30);
+    if (!this.ctx || !this.roomWash) return;
+    const now = this.ctx.currentTime;
+    this.driveBus.gain.setTargetAtTime(scene === 'drive' ? 1 : 0, now, 0.07);
+    this.roomWash.gain.setTargetAtTime(scene === 'garage' ? 0.025 : 0, now, 0.2);
+    if (scene === 'drive') return;
+    for (const layer of [this.screechGain, this.windGain, this.rainGain, this.nitroGain, this.tunnelSend]) {
+      layer.gain.setTargetAtTime(0, now, 0.07);
+    }
+    this.lastNitro = false;
+    this.lastThrottle = 0;
+  }
+
+  getMusic(): MusicStatus {
+    const selected = MUSIC_TRACKS[this.track];
+    const playing = this.unlocked && !!this.music?.isPlaying;
+    const track = playing ? MUSIC_TRACKS.find(({ id }) => id === this.music?.style) ?? selected : selected;
+    return { title: track.title, bpm: track.bpm, playing, enabled: this.musicEnabled, shuffle: this.shuffle, repeat: this.repeat, auto: this.followScene };
+  }
+
+  musicAction(action: MusicAction): void {
+    if (action === 'shuffle') { this.shuffle = !this.shuffle; return; }
+    if (action === 'repeat') { this.repeat = !this.repeat; return; }
+    if (action === 'auto') {
+      this.followScene = !this.followScene;
+      if (this.followScene) this.selectTrack(MUSIC_TRACKS.findIndex(({ id }) => id === this.theme));
+      return;
+    }
+    if (action === 'toggle') {
+      if (!this.unlocked) {
+        this.musicEnabled = true;
+        this.unlock();
+        this.selectTrack(this.track);
+        return;
+      }
+      this.musicEnabled = !this.musicEnabled;
+      if (this.musicEnabled) this.selectTrack(this.track);
+      else this.music?.stop(0.38);
+      return;
+    }
+    this.followScene = false;
+    this.advanceTrack(action === 'previous' ? -1 : 1);
+  }
+
+  updateMusic(): void {
+    if (!this.unlocked || !this.musicEnabled || !this.music || !this.ctx) return;
+    if (!this.repeat && this.ctx.currentTime >= this.nextTrackAt) this.advanceTrack(1);
+  }
+
+  private advanceTrack(step: number): void {
+    const n = MUSIC_TRACKS.length;
+    const offset = this.shuffle && step > 0 ? this.playlistRng.int(1, n - 1) : step;
+    this.selectTrack((this.track + offset + n) % n);
+  }
+
+  private selectTrack(index: number): void {
+    if (index < 0 || index >= MUSIC_TRACKS.length) return;
+    this.track = index;
+    if (!this.musicEnabled || !this.music || !this.ctx) return;
+    const track = MUSIC_TRACKS[index];
+    this.nextTrackAt = this.ctx.currentTime + 48 * 240 / track.bpm;
+    this.music.start(track.id);
+  }
+
+  uiTick(): void {
+    const now = this.ctx?.currentTime ?? 0;
+    if (now < this.nextMenuTick) return;
+    this.nextMenuTick = now + 0.065;
+    this.blip(370, 0.022, 0.06);
+  }
+
+  finishCue(success: boolean): void {
+    if (success) {
+      this.blip(392, 0.075, 0.24);
+      this.blip(523, 0.06, 0.30, 0.105);
+      this.blip(659, 0.05, 0.42, 0.22);
+    } else {
+      this.blip(330, 0.052, 0.24);
+      this.blip(247, 0.046, 0.30, 0.13);
+    }
   }
 
   setVolume(v: number): void {
@@ -222,8 +348,11 @@ export class AudioEngine {
 
   update(s: EngineAudioState): void {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    if (!ctx || ctx.state !== 'running' || this.scene !== 'drive') return;
     const t = ctx.currentTime;
+    if (t - this.lastTick < 1 / 45) return;
+    const dt = t - this.lastTick;
+    this.lastTick = t;
     const v = this.voicing, pr = this.profile;
     const electric = pr.voice === 'electric';
     // Electric motors follow road speed (one gear); combustion engines follow the revs.
@@ -256,11 +385,11 @@ export class AudioEngine {
     this.whineOsc.frequency.setTargetAtTime(whineF, t, 0.05);
     this.whineGain.gain.setTargetAtTime(whineG * this.engineLevel, t, 0.06);
     // Pops and crackles when lifting off at high revs.
-    this.popCooldown = Math.max(0, this.popCooldown - 1 / 60);
+    this.popCooldown = Math.max(0, this.popCooldown - dt);
     const pops = pr.pops ?? 0;
     if (pops > 0 && !electric && this.lastThrottle > 0.7 && s.throttle < 0.2 && s.rpm > 0.55 && this.popCooldown <= 0) {
       const n = 1 + Math.floor(Math.random() * (1 + pops * 3));
-      for (let i = 0; i < n; i++) setTimeout(() => this.burst(700 + Math.random() * 900, 'bandpass', 0.12 + pops * 0.18, 0.05), i * (50 + Math.random() * 70));
+      for (let i = 0; i < n; i++) this.burst(700 + Math.random() * 900, 'bandpass', 0.12 + pops * 0.18, 0.05, undefined, i * 0.065);
       this.popCooldown = 0.5;
     }
     this.lastThrottle = s.throttle;
@@ -274,13 +403,18 @@ export class AudioEngine {
     this.windFilter.frequency.setTargetAtTime((300 + wind * 1500) * (s.nitro ? 1.3 : 1) * (1 - s.tunnel * 0.25), t, 0.1);
     this.rainGain.gain.setTargetAtTime(s.rain * (0.048 + wind * 0.065) * (1 - s.tunnel), t, 0.12);
     this.nitroGain.gain.setTargetAtTime(s.nitro ? 0.1 : 0, t, 0.05);
+    if (s.nitro && !this.lastNitro) this.burst(480, 'bandpass', 0.19, 0.32, 5100);
+    this.lastNitro = s.nitro;
+    this.tunnelSend.gain.setTargetAtTime(s.tunnel * 0.20, t, 0.18);
+    this.roomWash.gain.setTargetAtTime(s.snow * 0.022 + s.tunnel * 0.036, t, 0.16);
+    this.music?.setIntensity(clamp(0.38 + s.speed / 150 + (s.nitro ? 0.19 : 0), 0.34, 1));
   }
 
   /** Short one-shot noise burst (impacts, landings, whooshes). */
-  private burst(freq: number, type: BiquadFilterType, gain: number, dur: number, sweepTo?: number): void {
+  private burst(freq: number, type: BiquadFilterType, gain: number, dur: number, sweepTo?: number, delay = 0): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const f = ctx.createBiquadFilter();
@@ -293,6 +427,7 @@ export class AudioEngine {
     src.connect(f).connect(g).connect(this.effectsBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
+    src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); };
   }
 
   /** Gear change: a short throttle-lift dip plus a mechanical click; upshifts add a pop. */
@@ -325,19 +460,20 @@ export class AudioEngine {
   }
 
   /** Small UI tick (score popups). */
-  blip(pitch = 880): void {
+  blip(pitch = 880, level = 0.06, duration = 0.15, delay = 0): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + delay;
     const o = ctx.createOscillator();
     o.type = 'triangle';
     o.frequency.setValueAtTime(pitch, t);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.06, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    g.gain.setValueAtTime(level, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     o.connect(g).connect(this.effectsBus);
     o.start(t);
-    o.stop(t + 0.2);
+    o.stop(t + duration + 0.04);
+    o.onended = () => { o.disconnect(); g.disconnect(); };
   }
 
   /** Silence continuous voices (pause). */

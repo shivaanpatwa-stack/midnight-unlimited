@@ -12,7 +12,8 @@ import { VEHICLES, getVehicleDef } from '../vehicles/VehicleDefs';
 import type { BiomeId } from '../world/Biomes';
 import type { ObstacleEvent, Obstacles } from '../world/Obstacles';
 import { LANES, type Road, type RoadLayout } from '../world/Road';
-import type { CareerData } from './Career';
+import { careerDivision, DIVISIONS, divisionIndex, type CareerData } from './Career';
+import type { Division } from '../vehicles/VehicleDefs';
 import type { ObjectiveView, RunMode, RunStatus } from './Run';
 
 // ---------------------------------------------------------------- shared types
@@ -84,8 +85,10 @@ export interface ModeController {
 export interface ModeOptions {
   difficulty: AiDifficulty;
   track?: number;
+  seriesDivision?: Division;
   rivalId?: string;
   arcade?: 'daily' | 'shuffle';
+  arcadeSeed?: number;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -141,7 +144,7 @@ function standings(ctx: ModeContext, playerTime: number, playerFinished: boolean
 function raceTable(rows: RaceRow[], winnerTime: number): ModeFinish['table'] {
   return {
     head: ['Pos', 'Driver', 'Car', 'Time'],
-    rows: rows.map((r, i) => [String(i + 1), r.name, r.car, r.finished ? (i === 0 ? fmtTime(r.time) : `+${(r.time - winnerTime).toFixed(2)} s`) : 'DNF']),
+    rows: rows.map((r, i) => [String(i + 1), r.name, r.car, r.finished ? (i === 0 ? fmtTime(r.time) : `+${(r.time - winnerTime).toFixed(2)} s`) : r.player ? 'DNF' : 'On track']),
     highlight: rows.findIndex((r) => r.player),
   };
 }
@@ -152,9 +155,11 @@ const PLACE_XP = [420, 320, 250, 190, 150, 120, 100, 80];
 // ---------------------------------------------------------------- circuits
 
 export const CIRCUITS: { name: string; biome: BiomeId; seed: number; laps: number }[] = [
-  { name: 'Harbor Ring', biome: 'industrial', seed: 4101, laps: 3 },
+  { name: 'Vesper Raceway', biome: 'motorsport', seed: 4101, laps: 3 },
   { name: 'Neon Loop', biome: 'city', seed: 4202, laps: 3 },
   { name: 'Cedar Ring', biome: 'forest', seed: 4303, laps: 3 },
+  { name: 'Meridian GP', biome: 'cyberpunk', seed: 4404, laps: 3 },
+  { name: 'Whiteglass Ring', biome: 'snow', seed: 4505, laps: 3 },
 ];
 
 class CircuitRace implements ModeController {
@@ -162,6 +167,7 @@ class CircuitRace implements ModeController {
   private laps: number;
   private L = 0;
   private lapStart = 0;
+  private sector = 0;
   private lap = 1;
   private best = Infinity;
   private place = 1;
@@ -183,20 +189,35 @@ class CircuitRace implements ModeController {
   }
   setup(ctx: ModeContext): void {
     this.L = ctx.road.loopLength;
+    this.markSectors(ctx, 1);
     ctx.traffic.startRace({ start: ctx.startS, distance: this.laps * this.L, rivals: this.roster ?? field(5, this.opts.difficulty, ctx.vehicleId), seed: ctx.seed, match: ctx.player.stats });
   }
+  private markSectors(ctx: ModeContext, lap: number): void {
+    for (const fraction of [1 / 3, 2 / 3]) {
+      ctx.obstacles.add('checkpoint', ctx.startS + this.L * (lap - 1 + fraction), 0);
+    }
+  }
+
   step(ctx: ModeContext): void {
     const prog = ctx.player.roadS - ctx.startS;
     this.place = ctx.traffic.getRacePlace(ctx.player.roadS);
     ctx.run.place = this.place;
     const lapNow = Math.floor(prog / this.L) + 1;
+    const sectorNow = Math.floor(prog / (this.L / 3));
+    if (sectorNow > this.sector) {
+      this.sector = sectorNow;
+      if (sectorNow % 3) ctx.popup(`Sector ${sectorNow % 3} complete`, fmtTime(ctx.run.elapsed - this.lapStart), 'info');
+    }
     if (lapNow > this.lap && !this.finished) {
       const lt = ctx.run.elapsed - this.lapStart;
       const newBest = lt < this.best;
       this.best = Math.min(this.best, lt);
       this.lapStart = ctx.run.elapsed;
       this.lap = lapNow;
-      if (lapNow <= this.laps) ctx.popup(lapNow === this.laps ? 'Final lap' : `Lap ${lapNow} / ${this.laps}`, fmtTime(lt) + (newBest ? ' · best' : ''), newBest ? 'good' : 'info');
+      if (lapNow <= this.laps) {
+        this.markSectors(ctx, lapNow);
+        ctx.popup(lapNow === this.laps ? 'Final lap' : `Lap ${lapNow} / ${this.laps}`, fmtTime(lt) + (newBest ? ' · best' : ''), newBest ? 'good' : 'info');
+      }
     }
     if (!this.finished && prog >= this.laps * this.L) {
       this.finished = true;
@@ -210,7 +231,7 @@ class CircuitRace implements ModeController {
     const prog = ctx.player.roadS - ctx.startS;
     return {
       label: `Lap ${Math.min(this.lap, this.laps)} / ${this.laps}`, time: fmtTime(ctx.run.elapsed),
-      progress: `Best lap ${Number.isFinite(this.best) ? fmtTime(this.best) : '—'}`,
+      progress: `Sector ${this.sector % 3 + 1}/3 · Best ${Number.isFinite(this.best) ? fmtTime(this.best) : '—'}`,
       fill: clamp(prog / (this.laps * this.L), 0, 1), position: `P${this.place} / ${ctx.traffic.racers().length + 1}`,
     };
   }
@@ -318,12 +339,12 @@ class Elimination implements ModeController {
     ctx.traffic.startRace({ start: ctx.startS, distance: 1e6, rivals: this.roster ?? field(5, this.opts.difficulty, ctx.vehicleId, 2), seed: ctx.seed, match: ctx.player.stats });
   }
   step(ctx: ModeContext, dt: number): void {
-    const racers = ctx.traffic.racers();
     this.place = ctx.traffic.getRacePlace(ctx.player.roadS);
     ctx.run.place = this.place;
     this.timer -= dt;
     if (this.timer <= 5 && this.timer + dt > Math.ceil(this.timer) && this.timer > 0) ctx.sound('tick');
     if (this.timer <= 0) {
+      const racers = ctx.traffic.racers();
       this.timer = this.interval;
       // Last place among the drivers still in.
       let last: RoadAgent | null = null;
@@ -350,10 +371,8 @@ class Elimination implements ModeController {
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const total = this.out.length + ctx.traffic.racers().length + 1;
     const pos = this.playerOut ? ctx.traffic.racers().length + 1 : success ? 1 : this.place;
-    const order = [...ctx.traffic.racers().map((a) => a.name)];
     const rows: string[][] = [];
-    // Finishing order: survivors ahead, then eliminated drivers in reverse order.
-    const names = success ? ['You', ...[...this.out].reverse()] : [...order, ...(this.playerOut ? ['You'] : []), ...[...this.out].reverse()];
+    const names = this.order(ctx);
     names.forEach((n, i) => rows.push([String(i + 1), n, i === 0 && success ? 'Winner' : this.out.includes(n) ? 'Eliminated' : n === 'You' && this.playerOut ? 'Eliminated' : 'Running']));
     return {
       title: success ? 'Last car running' : this.playerOut ? 'Eliminated' : 'Run ended',
@@ -368,7 +387,7 @@ class Elimination implements ModeController {
   }
   order(ctx: ModeContext): string[] {
     const racers = ctx.traffic.racers().sort((a, b) => b.s - a.s).map((a) => a.name);
-    const alive = this.playerOut ? racers : [...racers.filter((_, i) => i < this.place - 1), 'You', ...racers.filter((_, i) => i >= this.place - 1)];
+    const alive = this.playerOut ? [...racers, 'You'] : [...racers.filter((_, i) => i < this.place - 1), 'You', ...racers.filter((_, i) => i >= this.place - 1)];
     return [...alive, ...[...this.out].reverse()];
   }
 }
@@ -473,7 +492,7 @@ class CheckpointRush implements ModeController {
     return { biome: 'highway', layout: 'open', seed: 2121, rain: null, traffic: 0.8, countdown: 3, limit: null };
   }
   setup(ctx: ModeContext): void {
-    this.remaining = this.opts.difficulty === 'easy' ? 42 : this.opts.difficulty === 'expert' ? 30 : 35;
+    this.remaining = this.opts.difficulty === 'easy' ? 48 : this.opts.difficulty === 'expert' ? 30 : 36;
     this.nextS = ctx.startS + 750;
     this.placeAhead(ctx);
   }
@@ -481,7 +500,7 @@ class CheckpointRush implements ModeController {
     while (this.placed < 40 && this.nextS < ctx.player.roadS + 2600) {
       ctx.obstacles.add('checkpoint', this.nextS, 0, { value: this.placed });
       this.placed++;
-      this.nextS += 850 + this.placed * 15;
+      this.nextS += 800 + this.placed * 15;
     }
   }
   step(ctx: ModeContext, dt: number, events: readonly ObstacleEvent[], count: number): void {
@@ -492,6 +511,7 @@ class CheckpointRush implements ModeController {
       const bonus = Math.max(9, 15 - this.reached * 0.5) * (this.opts.difficulty === 'easy' ? 1.15 : this.opts.difficulty === 'expert' ? 0.9 : 1);
       this.remaining += bonus;
       ctx.popup(`Checkpoint ${this.reached}`, `+${bonus.toFixed(1)} s`, 'good');
+      if (this.reached >= this.goal) { ctx.end(true); return; }
     }
     this.placeAhead(ctx);
     this.remaining -= dt;
@@ -504,7 +524,7 @@ class CheckpointRush implements ModeController {
   objective(ctx: ModeContext): ObjectiveView {
     const next = ctx.obstacles.list.find((o) => o.kind === 'checkpoint' && o.state === 0);
     return {
-      label: this.reached >= this.goal ? 'Target met — keep going' : 'Reach the next checkpoint', time: `${this.remaining.toFixed(1)} s`,
+      label: this.reached >= this.goal ? 'Target met' : 'Reach the next checkpoint', time: `${this.remaining.toFixed(1)} s`,
       progress: `${this.reached} / ${this.goal} checkpoints`, fill: clamp(this.reached / this.goal, 0, 1),
       position: next ? `${Math.max(0, Math.round(next.s - ctx.player.roadS))} m` : '',
     };
@@ -540,7 +560,7 @@ class Precision implements ModeController {
   }
   setup(ctx: ModeContext): void {
     const rng = new Rng(ctx.seed ^ 0x51);
-    const extra = { easy: 1.6, normal: 1.15, hard: 0.9, expert: 0.75 }[this.opts.difficulty];
+    const extra = { easy: 2.55, normal: 1.8, hard: 1.2, expert: 0.95 }[this.opts.difficulty];
     const w = ctx.player.halfWidth * 2 + extra;
     let s = ctx.startS + 180;
     let d = 0;
@@ -592,8 +612,7 @@ class Gymkhana implements ModeController {
   private zoneDrift = 0;
   private lastDrift = 0;
   private lastAir = 0;
-  private slalomEnds: number[] = [];
-  private slalomHit = false;
+  private slalomGates = 0;
   private opts: ModeOptions;
   constructor(opts: ModeOptions) {
     this.opts = opts;
@@ -616,9 +635,10 @@ class Gymkhana implements ModeController {
         const span = kind === 0 ? 120 : kind === 1 ? 90 : 80;
         if (ctx.road.rampAhead(s - 10, span + 20, 0)) { s += 40; continue; }
         if (kind === 0) {
-          // Slalom: alternate cones down the middle.
-          for (let i = 0; i < 8; i++) ctx.obstacles.add('cone', s + i * 14, i % 2 ? 1.8 : -1.8);
-          this.slalomEnds.push(s + 8 * 14);
+          // Clear four alternating gates to bank the entire slalom.
+          for (let i = 0; i < 4; i++) ctx.obstacles.add('gate', s + i * 30, i % 2 ? 2.3 : -2.3, { w: 4.2, tag: 'slalom', value: i });
+          ctx.obstacles.add('cone', s + 15, 0);
+          ctx.obstacles.add('cone', s + 75, 0);
         } else if (kind === 1) {
           // Three gates with a lateral weave.
           for (let i = 0; i < 3; i++) ctx.obstacles.add('gate', s + i * 30, rng.range(-3.8, 3.8), { w: 4.4 });
@@ -637,29 +657,38 @@ class Gymkhana implements ModeController {
     this.lastDrift = ctx.bankedDrift;
     this.lastAir = ctx.airtime;
   }
-  step(ctx: ModeContext, _dt: number, events: readonly ObstacleEvent[], count: number): void {
+  step(ctx: ModeContext, dt: number, events: readonly ObstacleEvent[], count: number): void {
     for (let i = 0; i < count; i++) {
-      const e = events[i];
-      if (e.kind === 'gate') { this.gates++; this.score += 150; ctx.popup('Gate', '+150', 'good'); }
-      if (e.kind === 'gate-miss') ctx.popup('Gate missed', '', 'bad');
-      if (e.kind === 'cone' || e.kind === 'barrel') { this.cones++; this.score = Math.max(0, this.score - 40); this.slalomHit = true; ctx.popup('Cone', '−40', 'bad'); }
-      if (e.kind === 'zone-enter') ctx.popup('Drift zone', '×2', 'info');
+      const event = events[i];
+      if (event.kind === 'gate' || event.kind === 'gate-miss') {
+        const clean = event.kind === 'gate';
+        if (clean) { this.gates++; this.score += 260; ctx.popup('Gate', '+260', 'good'); }
+        else ctx.popup('Gate missed', '', 'bad');
+        if (event.o.tag === 'slalom') {
+          if (event.o.value === 0) this.slalomGates = 0;
+          if (clean) this.slalomGates++;
+          if (event.o.value === 3 && this.slalomGates === 4) {
+            this.slaloms++;
+            this.score += 600;
+            ctx.popup('Clean slalom', '+600', 'good');
+          }
+        }
+      }
+      if (event.kind === 'cone' || event.kind === 'barrel') {
+        this.cones++;
+        this.score = Math.max(0, this.score - 40);
+        ctx.popup('Cone', '−40', 'bad');
+      }
+      if (event.kind === 'zone-enter') ctx.popup('Drift zone', 'Hold Shift and steer', 'info');
     }
-    // Slalom sections: clean run bonus.
-    while (this.slalomEnds.length && ctx.player.roadS > this.slalomEnds[0]) {
-      this.slalomEnds.shift();
-      if (!this.slalomHit) { this.slaloms++; this.score += 300; ctx.popup('Clean slalom', '+300', 'good'); }
-      this.slalomHit = false;
-    }
-    // Drift points (double inside zones) and airtime.
     const drift = ctx.bankedDrift - this.lastDrift;
-    if (drift > 0) {
-      const inZone = ctx.obstacles.zone !== null;
-      const pts = drift * (inZone ? 0.8 : 0.3);
-      if (inZone) this.zoneDrift += pts;
-      this.score += pts;
-    }
+    if (drift > 0) this.score += drift * 0.33;
     this.lastDrift = ctx.bankedDrift;
+    if (ctx.obstacles.zone && ctx.player.drifting) {
+      const points = Math.abs(ctx.player.slip) * ctx.player.speed * dt * 36;
+      this.zoneDrift += points;
+      this.score += points;
+    }
     const air = ctx.airtime - this.lastAir;
     if (air > 0) this.score += air * 450;
     this.lastAir = ctx.airtime;
@@ -668,7 +697,8 @@ class Gymkhana implements ModeController {
   objective(ctx: ModeContext): ObjectiveView {
     return {
       label: 'Gymkhana', time: `${(ctx.run.remaining ?? 0).toFixed(1)} s`, progress: `${num(this.score)} / ${num(this.goal)} pts`,
-      fill: clamp(this.score / this.goal, 0, 1), position: ctx.obstacles.zone ? 'Drift zone ×2' : '',
+      fill: clamp(this.score / this.goal, 0, 1), position: ctx.obstacles.zone ? 'Drift zone' : '',
+      lines: [`${this.gates} gates · ${this.slaloms} clean slaloms`, `${num(this.zoneDrift)} zone drift pts · ${ctx.airtime.toFixed(1)} s airborne`],
     };
   }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
@@ -696,13 +726,14 @@ class Survival implements ModeController {
   private repairs = 0;
   private hits = 0;
   private met = false;
+  private stalled = 0;
   private rng = new Rng(1);
   private opts: ModeOptions;
   constructor(opts: ModeOptions) {
     this.opts = opts;
   }
   route(): ModeRoute {
-    return { biome: 'city', layout: 'park', seed: 6160, rain: null, traffic: 0.45, countdown: 3, limit: null };
+    return { biome: 'city', layout: 'park', seed: 6160, rain: null, traffic: 0, countdown: 3, limit: null };
   }
   setup(ctx: ModeContext): void {
     this.rng = new Rng(ctx.seed ^ 0x9e);
@@ -730,7 +761,9 @@ class Survival implements ModeController {
     const spacing = { easy: 150, normal: 125, hard: 105, expert: 90 }[this.opts.difficulty];
     this.nextSpawn += Math.max(55, spacing - this.wave * 9) + r.range(0, 40);
   }
-  step(ctx: ModeContext, _dt: number, events: readonly ObstacleEvent[], count: number): void {
+  step(ctx: ModeContext, dt: number, events: readonly ObstacleEvent[], count: number): void {
+    this.stalled = ctx.player.speed < 5 ? this.stalled + dt : 0;
+    if (this.stalled > 5) this.hull -= dt * 11;
     while (this.nextSpawn < ctx.player.roadS + 420) this.spawn(ctx);
     const scale = { easy: 0.6, normal: 0.85, hard: 1, expert: 1.2 }[this.opts.difficulty];
     for (let i = 0; i < count; i++) {
@@ -751,13 +784,13 @@ class Survival implements ModeController {
       if (o.state === 0 && o.s < ctx.player.roadS - 10 && (o.kind === 'barricade' || o.kind === 'barrel')) { o.state = 2; this.dodged++; }
     }
     this.wave = 1 + Math.floor(ctx.run.elapsed / 20);
-    if (!this.met && ctx.run.elapsed >= this.target) { this.met = true; ctx.popup('Target reached', 'keep going', 'good'); }
-    if (this.hull <= 0) { this.hull = 0; ctx.end(this.met); }
+    if (this.hull <= 0) { this.hull = 0; ctx.end(false); }
+    else if (ctx.run.elapsed >= this.target) { this.met = true; ctx.end(true); }
   }
   objective(ctx: ModeContext): ObjectiveView {
     return {
       label: `Wave ${this.wave}`, time: fmtTime(ctx.run.elapsed), progress: `Hull ${Math.ceil(this.hull)} %`,
-      fill: this.hull / 100, position: this.met ? 'Target met' : `${Math.ceil(this.target - ctx.run.elapsed)} s to go`,
+      fill: this.hull / 100, position: this.met ? 'Target met' : this.stalled > 3 ? 'Keep moving' : `${Math.ceil(this.target - ctx.run.elapsed)} s to go`,
     };
   }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
@@ -788,8 +821,8 @@ class Arcade implements ModeController {
   constructor(opts: ModeOptions) {
     this.opts = opts;
     const d = new Date();
-    this.daySeed = opts.arcade === 'shuffle' ? (Date.now() >>> 0) : d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-    const biomes: BiomeId[] = ['highway', 'city', 'industrial', 'coastal', 'expressway'];
+    this.daySeed = opts.arcade === 'shuffle' ? (opts.arcadeSeed ?? (Date.now() >>> 0)) : d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    const biomes: BiomeId[] = ['highway', 'city', 'industrial', 'coastal', 'expressway', 'desert', 'cyberpunk', 'forest'];
     this.biome = biomes[new Rng(this.daySeed).int(0, biomes.length - 1)];
   }
   route(): ModeRoute {
@@ -797,7 +830,10 @@ class Arcade implements ModeController {
   }
   setup(ctx: ModeContext): void {
     const rng = new Rng(this.daySeed ^ 0xa11);
-    const top = getVehicleDef(ctx.vehicleId).stats.topSpeed * 3.6;
+    const top = ctx.player.stats.topSpeed * 3.6;
+    // 0.04 s of boost refills per driving second. Leave time to use the refill in bursts.
+    const nitroBudget = Math.max(3, Math.floor(ctx.player.nitro + 3.0));
+    const nitroGoal = Math.min(nitroBudget, rng.int(4, 7));
     const pool: ArcadeGoal[] = [
       { id: 'drift', label: 'Bank drift points', target: 500 * rng.int(3, 5), unit: 'pts', value: 0, done: false },
       { id: 'near', label: 'Near misses', target: rng.int(4, 7), unit: '', value: 0, done: false },
@@ -805,15 +841,16 @@ class Arcade implements ModeController {
       { id: 'air', label: 'Airtime', target: rng.int(2, 4) * 0.5 + 0.5, unit: 's', value: 0, done: false },
       { id: 'distance', label: 'Distance', target: rng.int(3, 5), unit: 'km', value: 0, done: false },
       { id: 'clean', label: 'Drive clean (no crash)', target: 40, unit: 's', value: 0, done: false },
-      { id: 'nitro', label: 'Nitro time', target: rng.int(5, 8), unit: 's', value: 0, done: false },
+      { id: 'nitro', label: 'Nitro time', target: nitroGoal, unit: 's', value: 0, done: false },
     ];
+    if (!ctx.traffic.civiliansEnabled) pool.splice(pool.findIndex(({ id }) => id === 'near'), 1);
     while (this.goals.length < 3) {
       const g = pool.splice(rng.int(0, pool.length - 1), 1)[0];
       this.goals.push(g);
     }
   }
   step(ctx: ModeContext, dt: number): void {
-    if (ctx.crashes !== this.lastCrashes) { this.cleanTimer = 0; this.lastCrashes = ctx.crashes; } else this.cleanTimer += dt;
+    if (ctx.crashes !== this.lastCrashes) { this.cleanTimer = 0; this.lastCrashes = ctx.crashes; } else if (ctx.player.speed > 11) this.cleanTimer += dt;
     for (const g of this.goals) {
       if (g.done) continue;
       switch (g.id) {
@@ -872,11 +909,11 @@ export const RIVALS: RivalDef[] = [
     intro: 'Smooth, patient and never makes a mistake. Waits for yours.', win: '"Clean driving. I respect that."', lose: '"Patience wins on this coast."' },
   { id: 'smoke', name: 'Kenta Hoshi', nick: 'Smoke', personality: 'drifter', car: 'chrono-84', difficulty: 'hard', biome: 'mountain', seed: 3404, distance: 3000, reward: 1900,
     intro: 'Takes every hairpin sideways and somehow comes out faster.', win: '"You out-gripped my slide. Respect."', lose: '"You can smell the tyres from here, right?"' },
-  { id: 'riot', name: 'Nova Reyes', nick: 'Riot', personality: 'aggressive', car: 'warhound-v8', difficulty: 'hard', biome: 'industrial', seed: 3505, distance: 4000, reward: 2400,
+  { id: 'riot', name: 'Nova Reyes', nick: 'Riot', personality: 'aggressive', car: 'warhound-v8', difficulty: 'hard', biome: 'desert', seed: 3505, distance: 4000, reward: 2400,
     intro: 'Late on the brakes, close on your bumper, never backs off.', win: '"Next time I will not be so gentle."', lose: '"Too slow to keep up."' },
-  { id: 'apex', name: 'Luca Ferri', nick: 'Apex', personality: 'technical', car: 'furia-v10', difficulty: 'expert', biome: 'forest', seed: 3606, distance: 4500, reward: 3200,
+  { id: 'apex', name: 'Luca Ferri', nick: 'Apex', personality: 'technical', car: 'furia-v10', difficulty: 'expert', biome: 'snow', seed: 3606, distance: 4500, reward: 3200,
     intro: 'A former circuit racer. Brakes later and exits earlier than anyone.', win: '"Perfetto. You are the real thing."', lose: '"The forest punishes mistakes."' },
-  { id: 'midnight', name: 'The Midnight', nick: 'Legend', personality: 'balanced', car: 'helion-hx', difficulty: 'expert', biome: 'highway', seed: 3707, distance: 6000, reward: 5000,
+  { id: 'midnight', name: 'The Midnight', nick: 'Legend', personality: 'balanced', car: 'helion-hx', difficulty: 'expert', biome: 'cyberpunk', seed: 3707, distance: 6000, reward: 5000,
     intro: 'Nobody knows who drives it. Everyone knows nobody beats it.', win: '"...The night is yours now."', lose: '"Not tonight."' },
 ];
 
@@ -905,7 +942,7 @@ class RivalBattle implements ModeController {
     const first = success && !(ctx.career.rivals ?? []).includes(r.id);
     if (success) { ctx.career.rivals = [...new Set([...(ctx.career.rivals ?? []), r.id])]; }
     const rows = this.inner.order(ctx);
-    const margin = rows[0].player && rows[1]?.finished ? `${(rows[1].time - rows[0].time).toFixed(2)} s ahead` : rows[0].player ? 'Rival did not finish' : `${(rows[0].time - (rows[1]?.time ?? 0)).toFixed(2)} s`;
+    const margin = rows[0].player && rows[1]?.finished ? `${(rows[1].time - rows[0].time).toFixed(2)} s ahead` : rows[0].player ? `${Math.max(0, Math.round(rows[0].progress - (rows[1]?.progress ?? 0)))} m ahead at the line` : `${(rows[0].time - (rows[1]?.time ?? 0)).toFixed(2)} s`;
     return {
       ...f, title: success ? `${r.nick} beaten` : `${r.nick} wins`,
       details: [['Rival', `${r.name} "${r.nick}"`], ['Style', r.personality], ['Margin', margin], ...f.details.slice(1, 2), [success ? 'Says' : 'Says', success ? r.win : r.lose]],
@@ -917,66 +954,97 @@ class RivalBattle implements ModeController {
 
 // ---------------------------------------------------------------- championship
 
-export interface ChampionshipState { round: number; points: Record<string, number>; history: string[] }
+export interface ChampionshipState { round: number; points: Record<string, number>; history: string[]; division?: Division; challengeId?: string }
 export const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
-export const CHAMP_ROUNDS: { name: string; kind: 'sprint' | 'circuit' | 'elimination'; detail: string }[] = [
-  { name: 'Round 1 · Shuto Sprint', kind: 'sprint', detail: '3.5 km sprint on the elevated expressway' },
-  { name: 'Round 2 · Harbor Ring', kind: 'circuit', detail: '2 laps of the Harbor Ring circuit' },
-  { name: 'Round 3 · Neon Elimination', kind: 'elimination', detail: 'Last place out every 30 s' },
-  { name: 'Round 4 · Cedar Ring final', kind: 'circuit', detail: '3 laps, double points' },
-];
 export const CHAMP_DRIVERS = ['Aki Mori', 'Rafe Dumont', 'Sana Ito', 'Tomo Hayashi', 'Mara Quill'];
 
-export function championshipState(career: CareerData): ChampionshipState {
-  return career.championship ?? { round: 0, points: Object.fromEntries(['You', ...CHAMP_DRIVERS].map((n) => [n, 0])), history: [] };
+type ChampionshipRound =
+  | { name: string; detail: string; kind: 'sprint'; biome: BiomeId; seed: number; distance: number }
+  | { name: string; detail: string; kind: 'circuit'; track: number; laps: number }
+  | { name: string; detail: string; kind: 'elimination'; biome: BiomeId; seed: number };
+
+const SERIES: Record<Division, { start: [BiomeId, string]; mid: number; elim: [BiomeId, string]; final: number }> = {
+  rookie: { start: ['expressway', 'Shuto Sprint'], mid: 0, elim: ['city', 'Kogane Elimination'], final: 2 },
+  challenger: { start: ['coastal', 'Moonwake Sprint'], mid: 2, elim: ['industrial', 'Bayside Elimination'], final: 0 },
+  pro: { start: ['desert', 'Copper Basin Sprint'], mid: 1, elim: ['tunnels', 'Undercity Elimination'], final: 3 },
+  elite: { start: ['mountain', 'Hoshimine Sprint'], mid: 4, elim: ['cyberpunk', 'Meridian Elimination'], final: 1 },
+  legend: { start: ['snow', 'Whiteglass Sprint'], mid: 3, elim: ['desert', 'Copper Basin Elimination'], final: 4 },
+};
+
+export function championshipRounds(division: Division = 'rookie'): ChampionshipRound[] {
+  const s = SERIES[division];
+  const i = divisionIndex(division);
+  return [
+    { name: `Round 1 · ${s.start[1]}`, kind: 'sprint', detail: '3.5 km head-to-head sprint', biome: s.start[0], seed: 5301 + i * 100, distance: 3500 },
+    { name: `Round 2 · ${CIRCUITS[s.mid].name}`, kind: 'circuit', detail: 'Two laps against five rivals', track: s.mid, laps: 2 },
+    { name: `Round 3 · ${s.elim[1]}`, kind: 'elimination', detail: 'Last place out every 30 seconds', biome: s.elim[0], seed: 5303 + i * 100 },
+    { name: `Round 4 · ${CIRCUITS[s.final].name}`, kind: 'circuit', detail: 'Three laps for double points', track: s.final, laps: 3 },
+  ];
+}
+
+export function championshipState(career: CareerData, selection?: Division): ChampionshipState {
+  if (career.championship) return career.championship;
+  const current = careerDivision(career);
+  const division = selection && DIVISIONS.includes(selection) && divisionIndex(selection) <= divisionIndex(current) ? selection : current;
+  return { round: 0, points: Object.fromEntries(['You', ...CHAMP_DRIVERS].map((n) => [n, 0])), history: [], division };
 }
 
 export function championshipTable(st: ChampionshipState): { name: string; points: number }[] {
-  return Object.entries(st.points).map(([name, points]) => ({ name, points })).sort((a, b) => b.points - a.points);
+  return Object.entries(st.points).map(([name, points]) => ({ name, points })).sort((a, b) => b.points - a.points || Number(a.name === 'You') - Number(b.name === 'You'));
 }
 
 class Championship implements ModeController {
   readonly mode: RunMode = 'championship';
   private inner: CircuitRace | SprintRace | Elimination;
   private round: number;
+  private venue: ChampionshipRound;
+  private division: Division;
   constructor(opts: ModeOptions, career: CareerData, playerCar: string) {
-    const st = championshipState(career);
+    const st = championshipState(career, opts.seriesDivision);
     this.round = st.round;
-    const roster = field(5, opts.difficulty, playerCar).map((e, i) => ({ ...e, name: CHAMP_DRIVERS[i] }));
-    const kind = CHAMP_ROUNDS[this.round].kind;
-    if (kind === 'sprint') this.inner = new SprintRace('championship', { biome: 'expressway', seed: 5301, distance: 3500 }, roster);
-    else if (kind === 'circuit') this.inner = new CircuitRace(opts, this.round === 1 ? 0 : 2, roster, 'championship', this.round === 1 ? 2 : 3);
-    else this.inner = new Elimination(opts, roster, 'championship', { biome: 'city', seed: 5303 });
+    this.division = st.division ?? 'rookie';
+    this.venue = championshipRounds(this.division)[this.round];
+    const roster = field(5, opts.difficulty, playerCar, divisionIndex(this.division))
+      .map((entry, i) => ({ ...entry, name: CHAMP_DRIVERS[i] }));
+    const v = this.venue;
+    if (v.kind === 'sprint') this.inner = new SprintRace('championship', v, roster);
+    else if (v.kind === 'circuit') this.inner = new CircuitRace(opts, v.track, roster, 'championship', v.laps);
+    else this.inner = new Elimination(opts, roster, 'championship', v);
   }
   route(): ModeRoute { return this.inner.route(); }
   setup(ctx: ModeContext): void { this.inner.setup(ctx); }
   step(ctx: ModeContext, dt: number, events: readonly ObstacleEvent[], count: number): void { (this.inner as ModeController).step(ctx, dt, events, count); }
   objective(ctx: ModeContext): ObjectiveView {
     const o = this.inner.objective(ctx);
-    return { ...o, label: `${CHAMP_ROUNDS[this.round].name.split(' · ')[0]} · ${o.label}` };
+    const points = ctx.career.championship?.points.You ?? 0;
+    return { ...o, label: `Round ${this.round + 1}/4 · ${o.label}`, lines: [...(o.lines ?? []), `${points} series pts`] };
   }
   finishLine(ctx: ModeContext): number | null { return this.inner.finishLine(ctx); }
   finish(ctx: ModeContext, _success: boolean): ModeFinish {
-    const st = championshipState(ctx.career);
+    const st = championshipState(ctx.career, this.division);
+    st.division = this.division;
+    if (ctx.run.challengeId) st.challengeId = ctx.run.challengeId;
     const order: string[] = this.inner instanceof Elimination ? this.inner.order(ctx) : this.inner.order(ctx).map((r) => (r.player ? 'You' : r.name));
-    const mult = this.round === CHAMP_ROUNDS.length - 1 ? 2 : 1;
-    order.forEach((name, i) => { if (name in st.points) st.points[name] += (CHAMP_POINTS[i] ?? 0) * mult; });
+    const last = this.round === 3;
+    const mult = last ? 2 : 1;
+    order.forEach((name, i) => { if (Object.hasOwn(st.points, name)) st.points[name] += (CHAMP_POINTS[i] ?? 0) * mult; });
     const pos = order.indexOf('You') + 1;
-    const played = this.round;
-    st.history.push(`${CHAMP_ROUNDS[this.round].name}: P${pos}`);
+    st.history.push(`${this.venue.name}: P${pos}`);
     const table = championshipTable(st);
-    const last = this.round === CHAMP_ROUNDS.length - 1;
     const champion = last && table[0].name === 'You';
     st.round++;
     ctx.career.championship = last ? null : st;
-    if (champion) ctx.career.titles = (ctx.career.titles ?? 0) + 1;
+    if (champion) {
+      ctx.career.titles++;
+      ctx.career.trophies[this.division] = (ctx.career.trophies[this.division] ?? 0) + 1;
+    }
     return {
-      title: last ? (champion ? 'Champion' : `Championship: P${table.findIndex((r) => r.name === 'You') + 1}`) : `${CHAMP_ROUNDS[played].name.split(' · ')[0]}: P${pos}`,
-      details: [['Round', CHAMP_ROUNDS[played].name], ['Finish', `P${pos}`], ['Points scored', `+${(CHAMP_POINTS[pos - 1] ?? 0) * mult}`], ['Standing', `P${table.findIndex((r) => r.name === 'You') + 1} of ${table.length}`]],
+      title: last ? (champion ? 'Champion' : `Championship · P${table.findIndex((r) => r.name === 'You') + 1}`) : `Round ${this.round + 1} · P${pos}`,
+      details: [['Round', this.venue.name], ['Finish', `P${pos}`], ['Points scored', `+${(CHAMP_POINTS[pos - 1] ?? 0) * mult}`], ['Standing', `P${table.findIndex((r) => r.name === 'You') + 1} of ${table.length}`]],
       table: { head: ['Pos', 'Driver', 'Points'], rows: table.map((r, i) => [String(i + 1), r.name, String(r.points)]), highlight: table.findIndex((r) => r.name === 'You') },
       credits: (PLACE_CREDITS[pos - 1] ?? 100) + (champion ? 6000 : 0), xp: (PLACE_XP[pos - 1] ?? 80) + (champion ? 1500 : 0),
       win: champion || (!last && pos === 1), nextRound: !last,
-      record: last ? { key: 'championship', value: (ctx.career.titles ?? 0), lower: false, text: `${ctx.career.titles ?? 0} titles` } : undefined,
+      record: last ? { key: 'championship', value: ctx.career.titles, lower: false, text: `${ctx.career.titles} titles` } : undefined,
     };
   }
 }
@@ -987,7 +1055,7 @@ export const CONTROLLED_MODES: RunMode[] = ['elimination', 'checkpoint', 'drag',
 
 export function createMode(mode: RunMode, opts: ModeOptions, career: CareerData, playerCar: string): ModeController | null {
   switch (mode) {
-    case 'circuit': return new CircuitRace(opts, clamp(opts.track ?? 0, 0, CIRCUITS.length - 1));
+    case 'circuit': return new CircuitRace(opts, clamp(Math.trunc(opts.track || 0), 0, CIRCUITS.length - 1));
     case 'elimination': return new Elimination(opts);
     case 'drag': return new DragRace(opts);
     case 'checkpoint': return new CheckpointRush(opts);

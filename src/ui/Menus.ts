@@ -1,17 +1,21 @@
+import type { Division } from '../vehicles/VehicleDefs';
+import type { MusicAction, MusicStatus } from '../audio/Music';
+import { supportsSnow, type TimeOfDay, type Weather } from '../world/Atmosphere';
 import type { MidnightEngine, SessionOptions, ShowroomView } from '../game/EngineAPI';
-import { careerLevel, CHALLENGES } from '../game/Career';
+import { careerLevel, CHALLENGES, challengeAvailable } from '../game/Career';
+import { CIRCUITS } from '../game/Modes';
 import { RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
 import type { Action } from '../input/InputManager';
 import { DIFFICULTY_ASSISTS, TRAFFIC_DENSITIES, type AiDifficulty, type DrivingAssists, type DrivingDifficulty, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
-import type { CustomizationConfig, PerformanceUpgrades, WheelDesign } from '../vehicles/Customization';
+import { STUDIO_PRESETS, type CustomizationConfig, type PerformanceUpgrades, type WheelDesign } from '../vehicles/Customization';
 import type { BiomeId } from '../world/Biomes';
 import { GarageStudio, type GarageTab } from './GarageStudio';
-import { careerScreen, challengeScreen, dealership, difficultyHelp, handlingHelp, home, modes, settings } from './MenuScreens';
+import { careerScreen, dealerCars, dealership, difficultyHelp, handlingHelp, home, modes, settings, type CareerView, type DealerFilter } from './MenuScreens';
 import { button, cr, download, icon, iconButton, km, num, range, time } from './Presentation';
 
-const TABS = ['Drive', 'Modes', 'Garage', 'Dealership', 'Career', 'Challenges', 'Settings'] as const;
+const TABS = ['Drive', 'Modes', 'Career', 'Garage', 'Dealership', 'Settings'] as const;
 type Tab = typeof TABS[number];
-const VIEWS: Record<GarageTab, ShowroomView> = { Paint: 'paint', Wheels: 'wheels', Body: 'body', Graphics: 'graphics', Lights: 'lights', Tuning: 'tuning' };
+const VIEWS: Record<GarageTab, ShowroomView> = { Paint: 'paint', Wheels: 'wheels', Body: 'body', Aero: 'body', Graphics: 'graphics', Lights: 'lights', Tuning: 'tuning' };
 const ARROWS: Record<string, [number, number, number?]> = {
   ArrowUp: [0, -0.08], ArrowDown: [0, 0.08], ArrowLeft: [-0.17, 0], ArrowRight: [0.17, 0],
   Equal: [0, 0, -0.55], Minus: [0, 0, 0.55],
@@ -28,17 +32,21 @@ export class Menus {
   private readonly garage: GarageStudio;
   private tab: Tab = 'Drive';
   private returnTab: Tab = 'Drive';
-  private careerTab: 'overview' | 'achievements' = 'overview';
+  private careerTab: CareerView = 'overview';
   private mode: RunMode = 'endless';
   private dealerIndex = 0;
+  private dealerFilter: DealerFilter = { className: '', ownership: 'all', sort: 'catalog' };
   private bodyView: 'body' | 'front' = 'body';
   private compare = false;
-  private weather = 'dynamic';
+  private weather: Weather = 'dynamic';
+  private timeOfDay: TimeOfDay = 'midnight';
+  private cycleTime = false;
   private traffic: TrafficDensity | '' = '';
   private environment = '';
   private modeGroup: ModeCategory = 'free';
   private modeDifficulty: AiDifficulty | '' = '';
   private track = 0;
+  private seriesDivision: Division | '' = '';
   private rivalId = '';
   private arcade: 'daily' | 'shuffle' = 'daily';
   private pauseSettings = false;
@@ -46,6 +54,9 @@ export class Menus {
   private noticeTimer = 0;
   private purchase: (() => void) | null = null;
   private purchaseTrigger = '';
+  private musicTick = 0;
+  private musicOpen = false;
+  private musicSignature = '';
 
   constructor(engine: MidnightEngine, parent: HTMLElement) {
     this.engine = engine;
@@ -86,6 +97,12 @@ export class Menus {
       this.refresh();
       if (state === 'playing' && (prev === 'menu' || prev === 'results')) this.launchTransition();
       if (state === 'paused' || state === 'photo' || state === 'results') this.overlay.querySelector<HTMLButtonElement>('button.primary')?.focus();
+    });
+    engine.onFrame((dt) => {
+      this.musicTick += dt;
+      if (this.musicTick < 0.24) return;
+      this.musicTick = 0;
+      if (this.musicOpen && (engine.state === 'menu' || engine.state === 'paused')) this.updateMusic();
     });
     this.bindPreview();
     this.refresh();
@@ -141,10 +158,52 @@ export class Menus {
     root.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }
 
+  private musicPlayer(): string {
+    const state = this.engine.getMusic();
+    return `<div class="music-wrap"><button type="button" class="icon-button" data-act="music-open" title="Soundtrack"
+      aria-expanded="${this.musicOpen}" aria-label="Soundtrack">${icon('music')}</button>
+      <div class="music-player" role="region" aria-label="Soundtrack player" ${this.musicOpen ? '' : 'hidden'}>
+        <div class="music-track"><div><strong data-music-title>${state.title}</strong><span data-music-caption>${this.musicCaption(state)}</span></div>
+        <button type="button" class="music-auto" data-act="music:auto" aria-pressed="${state.auto}">Auto</button></div>
+        <div class="music-controls">
+          <button type="button" data-act="music:shuffle" title="Shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon('shuffle')}</button>
+          ${iconButton('Previous track', 'music:previous', 'prevTrack')}
+          ${iconButton(state.playing ? 'Pause music' : 'Play music', 'music:toggle', state.playing ? 'pause' : 'play')}
+          ${iconButton('Next track', 'music:next', 'nextTrack')}
+          <button type="button" data-act="music:repeat" title="Repeat track" aria-label="Repeat track" aria-pressed="${state.repeat}">${icon('repeat')}</button>
+        </div>
+      </div></div>`;
+  }
+
+  private musicCaption(state: MusicStatus): string {
+    return `${state.bpm} BPM · ${state.playing ? 'Playing' : 'Paused'}`;
+  }
+
+  private updateMusic(force = false): void {
+    const root = this.engine.state === 'menu' ? this.shell : this.overlay;
+    const player = root.querySelector<HTMLElement>('.music-player');
+    if (!player) return;
+    const state = this.engine.getMusic();
+    const signature = `${state.title}|${state.playing}|${state.auto}|${state.shuffle}|${state.repeat}`;
+    if (!force && signature === this.musicSignature) return;
+    this.musicSignature = signature;
+    player.querySelector<HTMLElement>('[data-music-title]')!.textContent = state.title;
+    player.querySelector<HTMLElement>('[data-music-caption]')!.textContent = this.musicCaption(state);
+    const toggle = player.querySelector<HTMLButtonElement>('[data-act="music:toggle"]')!;
+    toggle.innerHTML = icon(state.playing ? 'pause' : 'play');
+    toggle.title = state.playing ? 'Pause music' : 'Play music';
+    toggle.setAttribute('aria-label', toggle.title);
+    for (const key of ['shuffle', 'repeat', 'auto'] as const) {
+      player.querySelector(`[data-act="music:${key}"]`)?.setAttribute('aria-pressed', String(state[key]));
+    }
+  }
+
   private renderMenu(): void {
     const g = this.engine;
     const save = g.getSave();
     const level = careerLevel(save.career.xp);
+    const upcoming = this.tab === 'Drive' ? CHALLENGES.find((event) =>
+      !save.career.challenges.includes(event.id) && challengeAvailable(save.career, event)) : undefined;
     const car = g.getVehicles().find(({ id }) => id === g.getVehicleId())!;
     const stage = this.tab === 'Drive' || this.tab === 'Garage' || this.tab === 'Dealership';
     const entered = this.shell.dataset.page !== this.tab;
@@ -152,29 +211,31 @@ export class Menus {
     const previousPanel = this.shell.querySelector('.stage-panel');
     const panelScroll = entered ? 0 : previousPanel?.scrollTop ?? 0;
     const modeScroll = this.shell.querySelector('.mode-list')?.scrollLeft ?? 0;
+    const showroomCars = this.tab === 'Dealership' ? dealerCars(g, this.dealerFilter) : [];
+    this.dealerIndex = this.tab === 'Dealership' ? Math.min(this.dealerIndex, Math.max(0, showroomCars.length - 1)) : this.dealerIndex;
+    const dealerCar = showroomCars[this.dealerIndex];
     let content: string;
     switch (this.tab) {
       case 'Drive': content = home(g); break;
       case 'Modes': content = modes({
-        group: this.modeGroup, mode: this.mode, environment: this.environment, weather: this.weather, traffic: this.traffic,
+        group: this.modeGroup, mode: this.mode, environment: this.environment, weather: this.weather, timeOfDay: this.timeOfDay, cycleTime: this.cycleTime, traffic: this.traffic,
         defaultTraffic: save.settings.trafficDensity, difficulty: this.modeDifficulty, defaultDifficulty: save.settings.aiDifficulty,
-        track: this.track, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
+        track: this.track, seriesDivision: this.seriesDivision, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
       }); break;
       case 'Garage': content = this.garage.render(); break;
-      case 'Dealership': content = dealership(g, this.dealerIndex, this.compare); break;
+      case 'Dealership': content = dealership(g, showroomCars, this.dealerIndex, this.compare, this.dealerFilter); break;
       case 'Career': content = careerScreen(g, this.careerTab); break;
-      case 'Challenges': content = challengeScreen(g); break;
       case 'Settings': content = `<section class="wide-panel"><header class="section-heading"><h1>Settings</h1></header>${settings(g, false)}</section>`; break;
     }
     this.shell.dataset.page = this.tab;
     this.viewport.dataset.page = this.tab;
     this.shell.innerHTML = `<header class="topbar">
       <button class="wordmark" data-tab="Drive" aria-label="Midnight Unlimited home"><i aria-hidden="true"></i><span>MIDNIGHT<small>UNLIMITED</small></span></button>
-      <nav aria-label="Main menu">${TABS.map((tab) => `<button data-tab="${tab}" ${this.tab === tab ? 'aria-current="page"' : ''}>${tab}</button>`).join('')}</nav>
-      <div class="account"><span class="account-level">LVL <b>${String(level).padStart(2, '0')}</b></span><strong>${num(save.career.credits)} <small>CR</small></strong></div>
+      <nav aria-label="Main menu">${TABS.map((tab) => `<button data-tab="${tab}" ${this.tab === tab ? 'aria-current="page"' : ''}>${tab === 'Modes' ? 'Events' : tab}</button>`).join('')}</nav>
+      <div class="account"><span class="account-level">LVL <b>${String(level).padStart(2, '0')}</b></span><strong>${num(save.career.credits)} <small>CR</small></strong>${this.musicPlayer()}</div>
     </header>
     <main class="menu-content ${stage ? 'stage-content' : 'wide-content'}">${content}</main>
-    ${stage ? `<footer class="stage-footer"><div class="stage-context">${this.tab === 'Drive' ? `<span><b>Quick drive</b><small>Endless Drive</small></span><button data-tab="Garage">${icon('wheel')} Garage ${icon('chevron')}</button>` : `<span><b>${this.tab === 'Garage' ? car.name : g.getVehicles()[this.dealerIndex].name}</b><small>${this.tab === 'Garage' ? `${this.garage.tab} view` : 'Showroom view'}</small></span>`}</div>${this.viewControls()}</footer>` : ''}`;
+    ${stage ? `<footer class="stage-footer"><div class="stage-context">${this.tab === 'Drive' ? `<span><b>Quick drive</b><small>Endless Drive</small></span><button ${upcoming ? `data-act="challenge:${upcoming.id}"` : 'data-tab="Modes"'}>${icon('flag')} ${upcoming ? `Next · ${upcoming.name}` : 'Browse events'} ${icon('chevron')}</button>` : `<span><b>${this.tab === 'Garage' ? car.name : dealerCar?.name ?? 'Collection'}</b><small>${this.tab === 'Garage' ? `${this.garage.tab} view` : 'Showroom view'}</small></span>`}</div>${this.viewControls()}</footer>` : ''}`;
     this.shell.querySelector('.menu-content')!.scrollTop = scroll;
     const panel = this.shell.querySelector('.stage-panel');
     if (panel) panel.scrollTop = panelScroll;
@@ -191,14 +252,14 @@ export class Menus {
     }
     const view = this.tab === 'Drive' ? 'home' : this.tab === 'Garage' ? this.garageView() : this.tab === 'Dealership' ? 'dealer' : 'hidden';
     g.setShowroomView(view);
-    if (stage) g.previewVehicle(this.tab === 'Dealership' ? g.getVehicles()[this.dealerIndex].id : car.id);
+    if (stage) g.previewVehicle(this.tab === 'Dealership' ? dealerCar?.id ?? car.id : car.id);
     if (this.tab === 'Garage') this.garage.preview();
     else g.clearCustomizationPreview();
     if (entered) this.reveal(this.shell.querySelector('.menu-content'));
   }
 
   private garageView(): ShowroomView {
-    return this.garage.tab === 'Body' ? this.bodyView : VIEWS[this.garage.tab];
+    return this.garage.tab === 'Body' || this.garage.tab === 'Aero' ? this.bodyView : VIEWS[this.garage.tab];
   }
 
   private viewControls(): string {
@@ -216,6 +277,7 @@ export class Menus {
         ${button(`Resume drive ${icon('drive')}`, 'resume', true)}${button(`Restart ${icon('rotate')}`, 'restart')}${button(`Photo Mode ${icon('camera')}`, 'photo')}
         ${button(`Settings ${icon('chevron')}`, 'pause-settings')}${button(`End run ${icon('flag')}`, 'end-run')}
         </div></section>`;
+    if (!this.pauseSettings) this.overlay.querySelector('.pause-panel')?.insertAdjacentHTML('afterbegin', this.musicPlayer());
     this.reveal(this.overlay.firstElementChild);
   }
 
@@ -230,19 +292,20 @@ export class Menus {
   private renderResults(): void {
     const r = this.engine.getResult();
     if (!r) return;
+    const progression = r.promotion ? `<p class="result-record">${icon('trophy')} Promoted to ${r.promotion}</p>` : '';
     if (r.details) {
       // v1.2 modes: a dedicated results screen per mode.
       const table = r.table ? `<table class="result-table"><thead><tr>${r.table.head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${r.table.rows.map((row, i) => `<tr${i === r.table!.highlight ? ' class="you"' : ''}>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
       this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" aria-label="Run results">
         <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${r.title ?? (r.success ? 'Target met' : 'Run ended')}</h1>
         <div class="stat-grid">${r.details.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
-        ${table}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
+        ${table}${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
         <div class="result-reward"><span class="micro">Run earnings</span><strong>+${cr(r.credits)}</strong><span>+${num(r.xp)} XP</span></div>
         <div class="result-actions">${button(r.nextRound ? `Next round ${icon('drive')}` : `Drive again ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to garage`, 'menu')}</div></section>`;
       this.reveal(this.overlay.firstElementChild);
       return;
     }
-    const title = r.remaining === null ? 'Drive complete' : r.mode === 'sprint' && r.success ? 'Race won' : r.success ? 'Target met' : 'Run ended';
+    const title = r.title ?? (r.remaining === null ? 'Drive complete' : r.mode === 'sprint' && r.success ? 'Race won' : r.success ? 'Target met' : 'Run ended');
     const result = r.mode === 'stunt' ? `${r.progress.toFixed(2)} s` : r.mode === 'drift' ? `${num(r.progress)} pts` : time(r.elapsed);
     const runStat = r.mode === 'stunt' ? 'Airtime' : r.mode === 'drift' ? 'Banked drift' : 'Elapsed time';
     const rows = [['Distance', km(r.distance || r.progress)], ['Score', num(r.score)], [runStat, result], ['Top speed', `${num(r.topSpeedKmh)} km/h`]];
@@ -250,6 +313,7 @@ export class Menus {
     this.overlay.innerHTML = `<section class="result-panel" aria-label="Run results">
       <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${title}</h1>
       <div class="stat-grid">${rows.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
+      ${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
       <div class="result-reward"><span class="micro">Run earnings</span><strong>+${cr(r.credits)}</strong><span>+${num(r.xp)} XP</span></div>
       <div class="result-actions">${button(`Drive again ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to garage`, 'menu')}</div></section>`;
     this.reveal(this.overlay.firstElementChild);
@@ -273,12 +337,18 @@ export class Menus {
     const options: SessionOptions = { mode, challengeId };
     if (this.modeDifficulty) options.difficulty = this.modeDifficulty;
     if (mode === 'circuit') options.track = this.track;
+    if (mode === 'championship') options.seriesDivision = challengeId === 'crown-run' ? 'legend' : this.seriesDivision || undefined;
     if (mode === 'rival' && this.rivalId) options.rivalId = this.rivalId;
     if (mode === 'arcade') options.arcade = this.arcade;
+    if (mode === 'custom' || mode === 'zen' || mode === 'circuit') {
+      const biome = mode === 'circuit' ? CIRCUITS[this.track].biome : mode === 'zen' ? 'coastal' : this.environment as BiomeId || undefined;
+      options.weather = this.weather === 'snow' && !supportsSnow(biome) ? 'dynamic' : this.weather;
+      options.timeOfDay = this.timeOfDay;
+      options.cycleTime = this.cycleTime;
+    }
     if (mode === 'custom') {
       options.biome = this.environment ? this.environment as BiomeId : undefined;
       options.trafficDensity = this.traffic ? TRAFFIC_DENSITIES[this.traffic].scale : undefined;
-      options.rain = this.weather === 'dynamic' ? undefined : this.weather === 'rain';
     }
     this.engine.startSession(options);
   }
@@ -292,7 +362,7 @@ export class Menus {
 
   private setTab(tab: Tab): void {
     if (tab === 'Dealership' && this.tab !== tab) {
-      this.dealerIndex = Math.max(0, this.engine.getVehicles().findIndex((v) => v.id === this.engine.getVehicleId()));
+      this.dealerIndex = Math.max(0, dealerCars(this.engine, this.dealerFilter).findIndex((v) => v.id === this.engine.getVehicleId()));
       this.compare = false;
     }
     this.engine.input.cancelCapture();
@@ -316,6 +386,15 @@ export class Menus {
     if (!control || control.disabled) return;
     const d = control.dataset;
     const g = this.engine;
+    if (d.act === 'music-open') {
+      this.musicOpen = !this.musicOpen;
+      control.setAttribute('aria-expanded', String(this.musicOpen));
+      control.parentElement!.querySelector<HTMLElement>('.music-player')!.hidden = !this.musicOpen;
+      this.updateMusic(true);
+      return;
+    }
+    if (d.act?.startsWith('music:')) { g.musicAction(d.act.slice(6) as MusicAction); this.updateMusic(true); return; }
+    if (g.state !== 'playing') g.playMenuSound();
     if (d.tab) { this.setTab(d.tab as Tab); return; }
     if (d.group) {
       this.modeGroup = d.group as ModeCategory;
@@ -365,15 +444,21 @@ export class Menus {
       return;
     }
     const [action, value] = (d.act ?? '').split(':');
-    const selected = g.getVehicles()[this.dealerIndex];
+    const selected = this.tab === 'Dealership' ? dealerCars(g, this.dealerFilter)[this.dealerIndex] : undefined;
     const target = `[data-act="${d.act}"]`;
     switch (action) {
       case 'quick-drive': this.start('endless'); break;
       case 'drive': this.start(this.mode); break;
       case 'champ-reset': g.resetChampionship(); this.refresh('[data-act="drive"]'); break;
+      case 'career-event':
+        this.tab = 'Modes';
+        this.mode = value as RunMode;
+        this.modeGroup = 'career';
+        this.refresh('[data-act="drive"]');
+        break;
       case 'challenge': {
         const challenge = CHALLENGES.find(({ id }) => id === value);
-        if (challenge) this.start(challenge.mode, challenge.id);
+        if (challenge && challengeAvailable(g.getSave().career, challenge)) this.start(challenge.mode, challenge.id);
         break;
       }
       case 'rotate-left': g.orbitShowroom(-0.36, 0); break;
@@ -381,9 +466,15 @@ export class Menus {
       case 'zoom-in': g.orbitShowroom(0, 0, -0.6); break;
       case 'zoom-out': g.orbitShowroom(0, 0, 0.6); break;
       case 'reset-view': g.resetShowroomView(); break;
+      case 'reset-dealer':
+        this.dealerFilter = { className: '', ownership: 'all', sort: 'catalog' };
+        this.dealerIndex = 0;
+        this.refresh('[data-dealer="className"]');
+        break;
       case 'prev-car':
       case 'next-car': {
-        const count = g.getVehicles().length;
+        const count = dealerCars(g, this.dealerFilter).length;
+        if (!count) break;
         this.dealerIndex = (this.dealerIndex + (action === 'next-car' ? 1 : -1) + count) % count;
         this.refresh(target);
         this.reveal(this.shell.querySelector('.vehicle-title'));
@@ -391,12 +482,14 @@ export class Menus {
       }
       case 'compare-car': this.compare = !this.compare; this.refresh(target); break;
       case 'buy-car':
+        if (!selected) break;
         this.confirmPurchase(selected.name, 'Add this car to your collection.', selected.price, target, () => {
           this.notify(g.buyVehicle(selected.id) ? `${selected.name} added to your garage` : 'This car could not be purchased');
           this.refresh('[data-act="select-car"]');
         });
         break;
       case 'select-car':
+        if (!selected) break;
         g.setVehicle(selected.id);
         this.compare = false;
         this.notify(`${selected.name} equipped`);
@@ -420,11 +513,16 @@ export class Menus {
       }
       case 'undo-part': this.garage.undo(); this.refresh(target); break;
       case 'reset-parts': this.garage.resetAppearance(); this.refresh('[data-act="undo-part"]'); break;
-      case 'equip-parts':
-        this.garage.equip();
-        this.notify('Appearance equipped');
-        this.refresh(`[data-garage-tab="${this.garage.tab}"]`);
+      case 'equip-parts': {
+        const price = this.garage.quote.price;
+        const equip = () => {
+          this.notify(this.garage.equip() ? 'Appearance equipped' : 'The selected look could not be equipped');
+          this.refresh(`[data-garage-tab="${this.garage.tab}"]`);
+        };
+        if (price > 0) this.confirmPurchase('Equip this look?', 'Purchase the new parts shown on your car.', price, target, equip);
+        else equip();
         break;
+      }
       case 'resume': g.resume(); break;
       case 'restart': g.restart(); break;
       case 'menu': this.returnTab = 'Garage'; g.toMenu(); break;
@@ -454,9 +552,10 @@ export class Menus {
 
   private updateDraftActions(): void {
     const status = this.shell.querySelector<HTMLElement>('[data-draft-status]')!;
-    const next = this.garage.pending ? 'Live preview · equip to save' : 'Equipped appearance';
+    const next = this.garage.status;
     if (status.textContent !== next) status.textContent = next;
-    this.shell.querySelector<HTMLButtonElement>('[data-act="equip-parts"]')!.disabled = !this.garage.pending;
+    this.shell.querySelector<HTMLButtonElement>('[data-act="equip-parts"]')!.disabled = !this.garage.canEquip;
+    this.shell.querySelector<HTMLElement>('[data-equip-label]')!.textContent = this.garage.equipLabel;
     this.shell.querySelector<HTMLButtonElement>('[data-act="undo-part"]')!.disabled = !this.garage.canUndo;
     this.shell.querySelector<HTMLButtonElement>('[data-act="reset-parts"]')!.disabled = !this.garage.canReset;
   }
@@ -484,19 +583,41 @@ export class Menus {
     const input = event.target as HTMLInputElement;
     const d = input.dataset;
     const g = this.engine;
-    if (d.run === 'weather') this.weather = input.value;
+    if (d.dealer === 'sort' || d.dealer === 'ownership' || d.dealer === 'className') {
+      this.dealerFilter[d.dealer] = input.value;
+      this.dealerIndex = 0;
+      this.compare = false;
+      this.refresh(`[data-dealer="${d.dealer}"]`);
+    }
+    if (d.run === 'weather') this.weather = input.value as Weather;
+    if (d.run === 'timeOfDay') this.timeOfDay = input.value as TimeOfDay;
+    if (d.run === 'cycleTime') this.cycleTime = input.value === 'cycle';
     if (d.run === 'traffic') this.traffic = input.value as TrafficDensity | '';
-    if (d.run === 'environment') this.environment = input.value;
+    if (d.run === 'environment') {
+      this.environment = input.value;
+      if (this.weather === 'snow' && this.environment && !['snow', 'mountain'].includes(this.environment)) this.weather = 'dynamic';
+      this.refresh('[data-run="environment"]');
+    }
     if (d.run === 'difficulty') this.modeDifficulty = input.value as AiDifficulty | '';
+    if (d.run === 'seriesDivision') {
+      this.seriesDivision = input.value as Division | '';
+      this.refresh('[data-run="seriesDivision"]');
+    }
     if (d.run === 'track') { this.track = Number(input.value) || 0; this.refresh('[data-run="track"]'); }
     if (d.run === 'rival') { this.rivalId = input.value; this.refresh('[data-run="rival"]'); }
     if (d.run === 'arcade') this.arcade = input.value === 'shuffle' ? 'shuffle' : 'daily';
+    if (d.studio === 'preset' && Object.hasOwn(STUDIO_PRESETS, input.value)) {
+      this.garage.edit(STUDIO_PRESETS[input.value]);
+      this.refresh('[data-studio="preset"]');
+    }
     if (d.garage === 'car') {
       this.garage.stopContinuousEdit();
       g.setVehicle(input.value);
       this.refresh('[data-garage="car"]');
     }
     if (d.part) {
+      if (d.part === 'hood' || d.part === 'splitter') this.bodyView = 'front';
+      if (d.part === 'diffuser' || d.part === 'exhaust' || d.part === 'spoiler') this.bodyView = 'body';
       if (input.type === 'range' || input.type === 'color') {
         this.onInput(event);
         this.garage.stopContinuousEdit();
@@ -506,10 +627,8 @@ export class Menus {
           this.garage.edit({ underglow: input.checked ? glow.value : null });
         } else {
           this.garage.edit({ [d.part]: input.value });
-          if (d.part === 'bumper' || d.part === 'spoiler') {
-            this.bodyView = d.part === 'bumper' ? 'front' : 'body';
-            g.setShowroomView(this.bodyView);
-          }
+          if (d.part === 'bumper') this.bodyView = 'front';
+          if (this.garage.tab === 'Body' || this.garage.tab === 'Aero') g.setShowroomView(this.bodyView);
         }
         this.shell.querySelector<HTMLElement>('[data-garage-stats]')!.innerHTML = this.garage.stats();
         this.updateDraftActions();

@@ -26,7 +26,7 @@ Browser night-racing game. Three.js + TypeScript + Vite + Rapier. Read `HANDOFF.
 8. **Persistence** only through `src/persistence/Storage.ts`; bump `VERSION` on format changes.
 9. **Assets**: no unlicensed or hot-linked assets. Bundle locally under `public/` and document
    the licence in `src/assets/README.md`. Procedural fallbacks must keep working.
-10. **Visual direction**: night only, controlled bloom (bright emitters only), road always
+10. **Visual direction**: Midnight by default with optional daylight settings, controlled bloom (bright emitters only), road always
     clearly readable. Avoid neon everywhere.
 11. Keep files in their system folder (`core, input, game, camera, physics, vehicles, world,
     traffic, effects, audio, ui, persistence`).

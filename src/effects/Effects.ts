@@ -185,6 +185,51 @@ class Rain {
   }
 }
 
+// A camera-centred field. The GPU wraps it in world space without updating a CPU particle array.
+class Snow {
+  readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+
+  constructor(count: number) {
+    const data = new Float32Array(Math.ceil(count * 0.48) * 3);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.sin((i + 7) * 1627.52) * 1191.34) % 1 * 44;
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(data, 3));
+    const material = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uOpacity: { value: 0 } },
+      vertexShader: `
+        uniform float uTime; uniform vec3 uCenter;
+        varying float vFade;
+        void main() {
+          vec3 p = position + vec3(uTime * 0.8 + sin(uTime * 1.2 + position.z), -uTime * 2.4, 0.0);
+          p = mod(p - uCenter, vec3(58.0, 31.0, 58.0)) - vec3(29.0, 10.0, 29.0) + uCenter;
+          vec4 view = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * view;
+          gl_PointSize = clamp(33.0 / max(1.0, -view.z), 1.2, 4.6);
+          vFade = smoothstep(1.0, 5.0, -view.z) * (1.0 - smoothstep(24.0, 36.0, -view.z));
+        }`,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying float vFade;
+        void main() {
+          float a = 1.0 - smoothstep(0.08, 0.49, length(gl_PointCoord - 0.5));
+          gl_FragColor = vec4(0.82, 0.9, 1.0, a * vFade * uOpacity);
+        }`,
+    });
+    this.points = new THREE.Points(geometry, material);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  update(time: number, center: THREE.Vector3, intensity: number): void {
+    this.points.visible = intensity > 0.01;
+    if (!this.points.visible) return;
+    const uniforms = this.points.material.uniforms;
+    uniforms.uTime.value = time;
+    uniforms.uCenter.value.copy(center);
+    uniforms.uOpacity.value = intensity;
+  }
+}
+
 // ---------------------------------------------------------------- speed lines
 class SpeedLines {
   readonly lines: THREE.LineSegments;
@@ -279,6 +324,7 @@ export class Effects {
   readonly glow: ParticlePool;
   private skids: SkidMarks;
   private rain: Rain;
+  private snow: Snow;
   private speedLines: SpeedLines;
   private flames: THREE.Mesh[] = [];
   private flameCores: THREE.Mesh[] = [];
@@ -303,8 +349,9 @@ export class Effects {
     this.glow = new ParticlePool(Math.floor(preset.maxParticles * 0.3), true);
     this.skids = new SkidMarks(preset.maxSkidSegments);
     this.rain = new Rain(preset.rainDrops);
+    this.snow = new Snow(preset.rainDrops);
     this.speedLines = new SpeedLines();
-    this.group.add(this.smoke.points, this.glow.points, this.skids.mesh, this.rain.lines);
+    this.group.add(this.smoke.points, this.glow.points, this.skids.mesh, this.rain.lines, this.snow.points);
     camera.add(this.speedLines.lines);
     this.flameMat = new THREE.MeshBasicMaterial({ map: flameTexture(), color: new THREE.Color(0.75, 0.95, 1.7), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide, opacity: 0 });
     // White-hot inner core and a nozzle glow: give the flame depth without making it bigger.
@@ -421,14 +468,14 @@ export class Effects {
 
     // ---- tyre smoke + skid marks ----
     const sliding = ph.onGround && (ph.drifting || (ph.handbrake && speed > 6) || Math.abs(ph.slip) > 0.25);
-    const burnout = ph.onGround && ph.throttle > 0.8 && speed < 9 && ph.vF >= 0;
+    const burnout = ph.onGround && ph.throttle > 0.88 && speed < 4.2 && ph.vF > 0.5;
     const lockup = ph.onGround && ph.brakeInput > 0.8 && speed > 18 && ph.vF > 0;
-    const smokeRate = (sliding ? clamp(Math.abs(ph.slip) * 1.8 + 0.25, 0.25, 1) * clamp(speed / 12, 0.4, 1) : 0) + (burnout ? 1 : 0);
+    const smokeRate = (sliding ? clamp(Math.abs(ph.slip) * 1.8 + 0.25, 0.25, 1) * clamp(speed / 12, 0.4, 1) : 0) + (burnout ? 0.12 : 0);
     this.smokeAccum += smokeRate * dt * 60 * (this.quality.maxParticles / 2000);
     for (let wi = 0; wi < 4; wi++) {
       const w = vis.wheels[wi];
       const rear = !w.front;
-      const marks = ph.onGround && ((sliding && (rear || ph.drifting)) || (lockup && !rear) || (burnout && rear));
+      const marks = ph.onGround && ((sliding && (rear || ph.drifting)) || (lockup && !rear) || (burnout && rear && ph.handbrake));
       if (marks) {
         w.pivot.getWorldPosition(_v);
         _v.y -= vis.shape.wheelRadius;
@@ -449,8 +496,8 @@ export class Effects {
         vx: ph.vel.x * 0.3 + (Math.random() - 0.5) * 1.6 - rx * out,
         vy: 0.35 + Math.random() * 0.9,
         vz: ph.vel.z * 0.3 + (Math.random() - 0.5) * 1.6 - rz * out,
-        life: 1.6 + Math.random() * 1.4,
-        size0: 0.7, size1: 5 + Math.random() * 2.5,
+        life: sliding ? 1.3 + Math.random() * 1.1 : 0.55,
+        size0: sliding ? 0.65 : 0.27, size1: sliding ? 3.4 + Math.random() * 1.8 : 0.95,
         r: grey, g: grey, b: grey * 1.06, alpha: 0.24 * (1 - wetness * 0.6), gravity: -0.25, drag: 1.3,
       });
     }
@@ -488,10 +535,11 @@ export class Effects {
   }
 
   /** World-level per-frame update. */
-  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean, speedEffects = true): void {
+  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean, speedEffects = true, snow = 0): void {
     this.smoke.update(dt, origin);
     this.glow.update(dt, origin);
     this.rain.update(time, camera.position, carVel, rain);
+    this.snow.update(time, camera.position, snow);
     // v1.2: lines start faintly at ~110 km/h and build with speed; nitro adds more.
     const lineIntensity = clamp((speed - 30) / 45, 0, 1) ** 1.4 * 0.75 + (nitro ? 0.35 : 0);
     const show = !reducedMotion && speedEffects;

@@ -429,6 +429,7 @@ export class Obstacles {
             a.visible = true;
             a.position.set(o.x - origin.x, o.y - origin.y, o.z - origin.z);
             a.rotation.y = o.heading;
+            a.scale.x = this.road.widthScaleAt(o.s);
           }
           break;
         case 'zone':

@@ -31,6 +31,7 @@ export interface WorldMaterials {
   setTime(t: number): void;
   /** 0 dry .. 1 soaked. */
   setWetness(w: number): void;
+  setAtmosphere(daylight: number, snow: number): void;
 }
 
 const buildingVert = /* glsl */ `
@@ -54,6 +55,7 @@ const buildingFrag = /* glsl */ `
 uniform vec3 uWinA;
 uniform vec3 uWinB;
 uniform float uTime;
+uniform float uDay;
 varying vec3 vLocal;
 varying vec3 vN;
 varying float vSeed;
@@ -90,6 +92,7 @@ void main() {
     col *= 0.6;
     // roof beacon
   }
+  col += uDay * tone * vec3(0.075, 0.092, 0.114);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -119,13 +122,16 @@ varying float vCell;
 #include <common>
 #include <fog_pars_fragment>
 void main() {
-  float c = floor(vCell + 0.5);
+  float hologram = step(15.5, vCell);
+  float c = mod(floor(vCell + 0.5), 16.0);
   vec2 cellOff = vec2(mod(c, 4.0), 3.0 - floor(c / 4.0)) * 0.25;
   vec3 tex = texture2D(uAtlas, cellOff + vUv * 0.25).rgb;
   // occasional flicker per sign
   float fl = step(0.985, fract(sin(c * 91.7 + floor(uTime * 12.0)) * 4375.85));
   float on = 1.0 - fl * step(0.6, fract(c * 0.37));
-  gl_FragColor = vec4(tex * uIntensity * on, 1.0);
+  vec3 tint = mix(tex, tex * vec3(0.71, 1.05, 1.34) + vec3(0.01, 0.045, 0.09), hologram);
+  float scan = mix(1.0, 0.63 + 0.40 * smoothstep(0.20, 0.70, fract(vUv.y * 37.0 - uTime * 1.4)), hologram);
+  gl_FragColor = vec4(tint * uIntensity * on * scan, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -143,12 +149,14 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
   // Wet asphalt: puddles (low-frequency noise along the road's continuous UVs) turn
   // mirror-smooth and darker as wetness rises, so lights reflect in patches, not everywhere.
   const roadWet = { value: 0 };
+  const roadSnow = { value: 0 };
   road.onBeforeCompile = (shader) => {
     shader.uniforms.uWet = roadWet;
+    shader.uniforms.uSnow = roadSnow;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadUv = uv;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vRoadUv; uniform float uWet;
+      varying vec2 vRoadUv; uniform float uWet; uniform float uSnow;
       float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float rNoise(vec2 p) {
         vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -163,7 +171,9 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
       }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float puddle = puddleMask();
-        diffuseColor.rgb *= 1.0 - 0.18 * uWet - 0.3 * puddle;`)
+        diffuseColor.rgb *= 1.0 - 0.18 * uWet - 0.3 * puddle;
+        float edge = smoothstep(0.32, 0.49, abs(vRoadUv.x - 0.5) + rNoise(vRoadUv * vec2(12.0, 3.0)) * 0.055);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.49, 0.58, 0.7), edge * uSnow * 0.71);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.05, puddle);`);
   };
@@ -183,7 +193,7 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
         diffuseColor.rgb *= 1.0 - gap * 0.27 - tiles * 0.24;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33,0.18,0.058), band * 0.85);`);
   };
-  const tunnelLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.74, 0.45).multiplyScalar(2.7), side: THREE.DoubleSide });
+  const tunnelLights = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
   tunnelLights.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float vFixture;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFixture = uv.y;');
@@ -203,6 +213,7 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
     fog: true,
     uniforms: {
       ...fogUniforms,
+      uDay: { value: 0 },
       uWinA: { value: new THREE.Color(0.62, 0.38, 0.23) },
       uWinB: { value: new THREE.Color(0.28, 0.41, 0.63) },
       uTime: { value: 0 },
@@ -230,14 +241,32 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
   const gantrySign = new THREE.MeshStandardMaterial({
     map: gantrySignTexture(), emissiveMap: gantrySignTexture(), emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.6,
   });
-  const water = new THREE.MeshStandardMaterial({ color: 0x040a14, roughness: 0.08, metalness: 0.9, envMapIntensity: 1.4 });
+  const water = new THREE.MeshStandardMaterial({ color: 0x153748, roughness: 0.31, metalness: 0.66, envMapIntensity: 1.25 });
+  const waveTime = { value: 0 };
+  water.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaveTime = waveTime;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vOcean;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOcean = (modelMatrix * vec4(position, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vOcean; uniform float uWaveTime;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec2 p = vOcean;
+        float wave = sin(dot(p, vec2(0.44, 0.28)) + uWaveTime * 1.2);
+        normal = normalize(normal + mat3(viewMatrix) * vec3(wave * 0.08, 0.0, sin(dot(p, vec2(-0.24, 0.67)) - uWaveTime * 2.1) * 0.105));`);
+  };
 
   return {
     road, barrier, terrain, base, tunnel, tunnelLights, pole, lampHead, lightPool, building, neon, tree, pillar, tank,
     ramp, rampLights, marker, gantry, gantrySign, water,
     setTime(t: number) {
+      waveTime.value = t;
       building.uniforms.uTime.value = t;
       neon.uniforms.uTime.value = t;
+    },
+    setAtmosphere(daylight: number, snow: number) {
+      roadSnow.value = snow;
+      building.uniforms.uDay.value = daylight;
+      neon.uniforms.uIntensity.value = 2.2 - daylight * 0.66;
+      lightPool.opacity = 0.40 - daylight * 0.32;
     },
     setWetness(w: number) {
       // Wet asphalt: lower roughness and stronger environment reflection.

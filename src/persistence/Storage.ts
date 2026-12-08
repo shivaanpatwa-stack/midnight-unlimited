@@ -1,7 +1,7 @@
 import { AI_DIFFICULTIES, DEFAULT_SETTINGS, DIFFICULTIES, DIFFICULTY_ASSISTS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type UserSettings } from '../core/Settings';
-import { CHALLENGES, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
-import { RUN_MODES } from '../game/Run';
-import { defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
+import { CHALLENGES, DIVISIONS, HISTORY_LIMIT, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
+import { RUN_MODES, type RunMode } from '../game/Run';
+import { COSMETICS, cosmeticItems, defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
 import { VEHICLES } from '../vehicles/VehicleDefs';
 import { ACTIONS, BINDINGS_VERSION } from '../input/InputManager';
 
@@ -14,11 +14,13 @@ function saveKey(): string {
   return slot && /^[\w-]{1,40}$/.test(slot) ? `midnight-unlimited:save:${slot}` : 'midnight-unlimited:save';
 }
 const KEY = saveKey();
+const BACKUP_KEY = KEY + ":backup";
 /**
  * v4 (1.2): driving assists, sensitivity, difficulty, audio mix, effects toggles.
  * v5 (1.2): records by track/day, rival ladder, championship progress, titles.
+ * v6: per-car cosmetics and mastery, event history, division rewards and trophies.
  */
-export const VERSION = 5;
+export const VERSION = 6;
 
 export interface SaveData {
   version: number;
@@ -64,6 +66,7 @@ function decode(raw: string): SaveData {
     data.settings.shadows = preset.shadows;
     data.settings.bloom = preset.bloom;
   }
+  if (s?.hudMode === 'minimal' || s?.hudMode === 'off') data.settings.hudMode = s.hudMode;
   if (s?.units === 'kmh' || s?.units === 'mph') data.settings.units = s.units;
   if (s?.trafficDensity && Object.hasOwn(TRAFFIC_DENSITIES, s.trafficDensity)) data.settings.trafficDensity = s.trafficDensity;
   // Added in v1.1 (optional fields, older saves fall back to the defaults).
@@ -114,13 +117,41 @@ function decode(raw: string): SaveData {
     }
     data.career.rivals = Array.isArray(career.rivals) ? career.rivals.filter((r: unknown) => typeof r === 'string' && /^[\w-]{1,24}$/.test(r)).slice(0, 20) : [];
     data.career.titles = Math.floor(nonnegative(career.titles, 0));
+    for (const division of DIVISIONS) {
+      const trophies = Math.floor(nonnegative(career.trophies?.[division]));
+      if (trophies > 0) data.career.trophies[division] = trophies;
+    }
+    if (save.version < 6 && data.career.titles > 0) data.career.trophies.rookie = data.career.titles;
+    if (Array.isArray(career.promotionRewards)) data.career.promotionRewards = DIVISIONS.filter((division) => career.promotionRewards.includes(division));
+    for (const car of VEHICLES) {
+      const entry = career.mastery?.[car.id];
+      if (entry && typeof entry === 'object') data.career.mastery[car.id] = { distance: nonnegative(entry.distance), finishes: Math.floor(nonnegative(entry.finishes)) };
+      const paid = career.cosmetics?.[car.id];
+      const owned = Array.isArray(paid) ? paid.filter((id) => typeof id === 'string' && Object.hasOwn(COSMETICS, id)) : [];
+      const equipped = data.customization[car.id];
+      if (equipped) owned.push(...cosmeticItems(equipped));
+      if (owned.length) data.career.cosmetics[car.id] = [...new Set(owned)];
+    }
+    if (Array.isArray(career.history)) {
+      data.career.history = career.history.slice(0, HISTORY_LIMIT).flatMap((event) => {
+        if (!event || typeof event.mode !== 'string' || !Object.hasOwn(RUN_MODES, event.mode) || !data.career.owned.includes(event.vehicle)) return [];
+        return [{
+          mode: event.mode as RunMode, vehicle: event.vehicle, elapsed: nonnegative(event.elapsed),
+          credits: Math.round(nonnegative(event.credits)), score: Math.round(nonnegative(event.score)),
+          success: event.success === true, completed: event.completed === true,
+        }];
+      });
+    }
     const ch = career.championship;
     if (ch && typeof ch === 'object' && Number.isInteger(ch.round) && ch.round >= 0 && ch.round < 4 && ch.points && typeof ch.points === 'object') {
       const points: Record<string, number> = {};
-      for (const [name, v] of Object.entries(ch.points as Record<string, unknown>)) if (typeof name === 'string' && name.length < 40) points[name] = Math.floor(nonnegative(v));
-      data.career.championship = { round: ch.round, points, history: Array.isArray(ch.history) ? ch.history.filter((h: unknown) => typeof h === 'string').slice(0, 8) : [] };
+      for (const [name, v] of Object.entries(ch.points as Record<string, unknown>)) if (/^[A-Za-z][A-Za-z ]{0,38}$/.test(name)) points[name] = Math.floor(nonnegative(v));
+
+      const challengeId = CHALLENGES.find(({ id, mode }) => mode === 'championship' && id === ch.challengeId)?.id;
+      data.career.championship = { round: ch.round, points, division: DIVISIONS.includes(ch.division!) ? ch.division : 'rookie', challengeId, history: Array.isArray(ch.history) ? ch.history.filter((h: unknown) => typeof h === 'string').slice(0, 8) : [] };
     }
-  } else if (save.version === 1) {
+  }
+  if (save.version === 1) {
     for (const car of VEHICLES) {
       if ((save.selectedVehicle === car.id || data.customization[car.id]) && !data.career.owned.includes(car.id)) data.career.owned.push(car.id);
     }
@@ -139,22 +170,44 @@ function decode(raw: string): SaveData {
 
 export class Storage {
   data: SaveData;
+  private lastGood: string | null = null;
+  private preserveNewer = false;
 
   constructor() {
     this.data = defaults();
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) this.data = decode(raw);
+      if (raw) {
+        this.preserveNewer = Number(JSON.parse(raw)?.version) > VERSION;
+        this.data = decode(raw);
+        this.lastGood = raw;
+        return;
+      }
     } catch {
-      /* Unavailable or corrupt storage. */
+      // Try the last verified copy without discarding either saved payload.
+    }
+    if (this.preserveNewer) return;
+    try {
+      const backup = localStorage.getItem(BACKUP_KEY);
+      if (backup) {
+        this.data = decode(backup);
+        this.lastGood = backup;
+      }
+    } catch {
+      // Storage may be unavailable, or both copies may be unreadable.
     }
   }
 
   save(): void {
+    if (this.preserveNewer) return;
     try {
-      localStorage.setItem(KEY, this.export());
+      const next = this.export();
+      if (next === this.lastGood) return;
+      if (this.lastGood) localStorage.setItem(BACKUP_KEY, this.lastGood);
+      localStorage.setItem(KEY, next);
+      this.lastGood = next;
     } catch {
-      /* The browser may block storage. The run remains playable in memory. */
+      // The run remains playable in memory when storage is unavailable or full.
     }
   }
 
@@ -163,7 +216,9 @@ export class Storage {
   }
 
   import(raw: string): void {
-    this.data = decode(raw);
+    const decoded = decode(raw);
+    if (this.preserveNewer) throw new Error('The current save was made by a newer version of the game.');
+    this.data = decoded;
     this.save();
   }
 }

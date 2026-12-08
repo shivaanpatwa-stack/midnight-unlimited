@@ -10,6 +10,11 @@ export const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).
 
 const icons = {
   drive: 'M4 12h15m-6-6 6 6-6 6', back: 'M20 12H5m6-6-6 6 6 6', chevron: 'm9 5 7 7-7 7',
+  play: 'm8 5 12 7-12 7Z', pause: 'M9 5v14m6-14v14',
+  prevTrack: 'M6 5v14m12-14L8 12l10 7Z', nextTrack: 'M18 5v14M6 5l10 7-10 7Z',
+  shuffle: 'M4 6h3c4 0 6 12 10 12h3m-3-3 3 3-3 3M4 18h3c2 0 3-3 5-6s3-6 5-6h3m-3-3 3 3-3 3',
+  repeat: 'M6 7h13m-3-3 3 3-3 3M18 17H5m3 3-3-3 3-3M5 17v-6m14-4v6',
+  music: 'M8 18V6l12-3v12M8 18a3 2 0 1 1-6 0 3 2 0 0 1 6 0Zm12-3a3 2 0 1 1-6 0 3 2 0 0 1 6 0Z',
   left: 'm15 5-7 7 7 7', minus: 'M5 12h14', plus: 'M5 12h14m-7-7v14',
   rotate: 'M20 11a8 8 0 1 0-2 6m2-12v6h-6', check: 'm5 12 4 4 10-10',
   clock: 'M12 8v5l3 2m5-3a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
@@ -55,19 +60,22 @@ export function toggle(name: string, key: string, checked: boolean, data: string
 export const paints = [
   ['Cobalt', '#1f4fd8'], ['Crimson', '#b52e33'], ['Arctic', '#d4dadf'], ['Copper', '#d16a36'],
   ['Graphite', '#2b343a'], ['Tourmaline', '#728d79'], ['Amethyst', '#8d78ad'], ['Champagne', '#d9b465'],
+  ['Signal Orange', '#ed6e2b'], ['Glacier', '#92cbd5'], ['Midnight Wine', '#471d39'], ['Juniper', '#244839'],
 ];
 
-export const wheelNames: Record<WheelDesign, string> = { spoke5: 'Five-spoke', mesh: 'Mesh', dish: 'Deep dish', turbine: 'Turbine', split6: 'Split six', aero: 'Aero cover' };
+export const wheelNames: Record<WheelDesign, string> = { spoke5: 'Five-spoke', mesh: 'Mesh', dish: 'Deep dish', turbine: 'Turbine', split6: 'Split six', aero: 'Aero cover', forged8: 'Forged eight', 'rally-disc': 'Rally disc' };
 const rims: Record<WheelDesign, [number, string]> = {
   spoke5: [5, 'M25 23 19 9l4-2 5 13-1 4Z'], mesh: [10, 'M24 23 18 8l2-1 6 12 2-12 2 1-3 16Z'],
   dish: [5, 'M23 23 18 13l4-2h5l2 12Z'], turbine: [12, 'M24 24C25 18 22 12 19 9l3-2c5 6 6 10 5 18Z'],
   split6: [6, 'm24 24-8-15 2-1 7 11 1-12h3l-1 17Z'],
   aero: [5, 'M23 12.5 26 9l3 3.5-3 1.5Z'],
+  forged8: [8, 'M25 23 20 10l4-2 4 14-1 4Z'],
+  'rally-disc': [12, 'M23 12 22 9l3-1 2 4Z'],
 };
 
 export function wheelVisual(design: WheelDesign): string {
   const [count, spoke] = rims[design];
-  const face = design === 'aero' ? '<circle cx="26" cy="26" r="17.5" class="rim-spoke"/>' : '';
+  const face = (design === 'aero' || design === 'rally-disc') ? '<circle cx="26" cy="26" r="17.5" class="rim-spoke"/>' : '';
   return `<svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" class="tire"/><circle cx="26" cy="26" r="19" class="rim-barrel"/>${face}${Array.from({ length: count }, (_, i) => `<path d="${spoke}" class="rim-spoke" transform="rotate(${i * 360 / count} 26 26)"/>`).join('')}<circle cx="26" cy="26" r="5" class="rim-hub"/></svg>`;
 }
 

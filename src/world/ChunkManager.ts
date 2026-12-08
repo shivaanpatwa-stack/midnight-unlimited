@@ -16,6 +16,7 @@ export class ChunkManager {
   private density: number;
   /** Max chunks built per frame (spreads cost; the lookahead hides pop-in). */
   private buildBudget = 1;
+  private lastCentre = -1;
   private road: Road;
   private origin: THREE.Vector3;
 
@@ -47,9 +48,12 @@ export class ChunkManager {
   }
 
   update(playerS: number): void {
-    const pc = Math.floor(playerS / CHUNK_LENGTH);
-    const lo = Math.max(0, pc - this.chunksBehind);
+    const oldest = Math.floor(this.road.minS / CHUNK_LENGTH);
+    const pc = Math.max(oldest, Math.floor(playerS / CHUNK_LENGTH));
+    const lo = Math.max(oldest, pc - this.chunksBehind);
     const hi = pc + this.chunksAhead;
+    if (pc === this.lastCentre && this.active.size === hi - lo + 1) return;
+    this.lastCentre = pc;
     this.road.ensure((hi + 2) * CHUNK_LENGTH);
     for (const [idx, ch] of this.active) {
       if (idx < lo || idx > hi) {
@@ -100,6 +104,7 @@ export class ChunkManager {
   }
 
   releaseAll(): void {
+    this.lastCentre = -1;
     for (const ch of this.active.values()) ch.release();
     this.active.clear();
   }

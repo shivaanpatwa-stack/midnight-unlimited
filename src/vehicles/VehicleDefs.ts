@@ -160,7 +160,7 @@ export interface VehicleDef {
 export const VEHICLES: VehicleDef[] = [
   {
     id: 'kaze-gt', sound: { voice: 'i6', pitch: 1.12, boost: 0.55, pops: 0.3 }, drivetrain: 'AWD',
-    name: 'Kaze GT-R34X',
+    name: 'Kaze Nightjar',
     archetype: 'tuner',
     description: 'Twin-turbo Japanese tuner coupe. Balanced, planted, loves long sweepers.',
     defaultColor: 0x1f4fd8, price: 0, unlockLevel: 1,
@@ -214,7 +214,7 @@ export const VEHICLES: VehicleDef[] = [
   },
   {
     id: 'ironclad-69', sound: { voice: 'v8', pitch: 0.76, lope: 0.85 }, drivetrain: 'RWD',
-    name: 'Ironclad 69 SS',
+    name: 'Ironclad 69 Valiant',
     archetype: 'muscle',
     description: 'Big-block American muscle. Huge torque, lazy turn-in, smoky power slides.',
     defaultColor: 0xf0a020, price: 3400, unlockLevel: 2,
@@ -433,7 +433,7 @@ export const VEHICLES: VehicleDef[] = [
     },
   },
   {
-    id: 'furia-v10', name: 'Furia V10', archetype: 'supercar', defaultColor: 0x1a8f6e, price: 12500, unlockLevel: 6,
+    id: 'furia-v10', name: 'Furia V10', archetype: 'supercar', defaultColor: 0x1a8f6e, price: 12500, unlockLevel: 4,
     description: 'A sharp-edged mid-engine wedge with a shrieking V10. Explosive, loud and a little wild at the limit.',
     sound: { voice: 'v10', pitch: 1.05, pops: 0.5 }, drivetrain: 'AWD', division: 'pro',
     look: { spoiler: 'none', wheelDesign: 'turbine', finish: 'pearl', wheelColor: '#2a2b30' },
@@ -450,7 +450,7 @@ export const VEHICLES: VehicleDef[] = [
     },
   },
   {
-    id: 'revenant-tr', name: 'Revenant TR', archetype: 'track', defaultColor: 0xf4f4f2, price: 14000, unlockLevel: 7,
+    id: 'revenant-tr', name: 'Revenant TR', archetype: 'track', defaultColor: 0xf4f4f2, price: 14000, unlockLevel: 5,
     description: 'A road-legal track weapon. Enormous wing, a shark fin and the most grip in the garage.',
     sound: { voice: 'flat6', pitch: 1.22, pops: 0.4 }, drivetrain: 'RWD', division: 'pro',
     look: { spoiler: 'gtwing', wheelDesign: 'mesh', bodyKit: 'street', livery: 'sweep', secondaryColor: '#c8102e', wheelColor: '#1c1c20' },
@@ -467,7 +467,7 @@ export const VEHICLES: VehicleDef[] = [
     },
   },
   {
-    id: 'helion-hx', name: 'Helion HX', archetype: 'hyper', defaultColor: 0x0d0f14, price: 21000, unlockLevel: 9,
+    id: 'helion-hx', name: 'Helion HX', archetype: 'hyper', defaultColor: 0x0d0f14, price: 21000, unlockLevel: 6,
     description: 'Hybrid hypercar: a screaming V8 and electric motors under a glass canopy. The fastest car on the road.',
     sound: { voice: 'hybrid', pitch: 1.1, boost: 0.3, pops: 0.3 }, drivetrain: 'AWD', division: 'elite',
     look: { spoiler: 'none', wheelDesign: 'turbine', finish: 'pearl', wheelColor: '#2a2b30' },
@@ -484,7 +484,7 @@ export const VEHICLES: VehicleDef[] = [
     },
   },
   {
-    id: 'lumen-zero', name: 'Lumen Zero', archetype: 'electric', defaultColor: 0xdfe3e8, price: 16500, unlockLevel: 8,
+    id: 'lumen-zero', name: 'Lumen Zero', archetype: 'electric', defaultColor: 0xdfe3e8, price: 16500, unlockLevel: 5,
     description: 'Silent electric hypercar. One gear, no exhaust and the hardest launch you will ever feel.',
     sound: { voice: 'electric', pitch: 1.0 }, drivetrain: 'AWD', division: 'elite',
     look: { spoiler: 'none', wheelDesign: 'aero', finish: 'matte', wheelColor: '#e8eaee' },
@@ -535,7 +535,7 @@ export const VEHICLES: VehicleDef[] = [
     },
   },
   {
-    id: 'aether-concept', name: 'Aether Concept', archetype: 'concept', defaultColor: 0x6e7480, price: 26000, unlockLevel: 10,
+    id: 'aether-concept', name: 'Aether Concept', archetype: 'concept', defaultColor: 0x6e7480, price: 26000, unlockLevel: 7,
     description: 'A show-stand concept that escaped. A wedge of glass and light, turbine-like whine, no exhaust at all.',
     sound: { voice: 'electric', pitch: 1.35, boost: 0.5 }, drivetrain: 'AWD', division: 'legend',
     look: { spoiler: 'none', wheelDesign: 'aero', finish: 'pearl', wheelColor: '#3a3d44' },
