@@ -22,6 +22,8 @@ export interface WorldMaterials {
   tank: THREE.MeshStandardMaterial;
   ramp: THREE.MeshStandardMaterial;
   rampLights: THREE.MeshBasicMaterial;
+  /** Roadside reflector posts (sense of speed). */
+  marker: THREE.MeshBasicMaterial;
   gantry: THREE.MeshStandardMaterial;
   gantrySign: THREE.MeshStandardMaterial;
   water: THREE.MeshStandardMaterial;
@@ -223,6 +225,7 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
   const tank = new THREE.MeshStandardMaterial({ color: 0x6a6c70, roughness: 0.5, metalness: 0.5 });
   const ramp = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
   const rampLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.55, 0.1).multiplyScalar(3) });
+  const marker = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.7, 0.38) });
   const gantry = new THREE.MeshStandardMaterial({ color: 0x5a5e66, roughness: 0.5, metalness: 0.7 });
   const gantrySign = new THREE.MeshStandardMaterial({
     map: gantrySignTexture(), emissiveMap: gantrySignTexture(), emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.6,
@@ -231,7 +234,7 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
 
   return {
     road, barrier, terrain, base, tunnel, tunnelLights, pole, lampHead, lightPool, building, neon, tree, pillar, tank,
-    ramp, rampLights, gantry, gantrySign, water,
+    ramp, rampLights, marker, gantry, gantrySign, water,
     setTime(t: number) {
       building.uniforms.uTime.value = t;
       neon.uniforms.uTime.value = t;

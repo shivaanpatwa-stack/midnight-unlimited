@@ -1,23 +1,27 @@
 import { achievements, careerLevel, CHALLENGES, levelThreshold } from '../game/Career';
 import type { MidnightEngine } from '../game/EngineAPI';
-import { RUN_MODES, type RunMode } from '../game/Run';
-import { GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, TRAFFIC_DENSITIES, type TrafficDensity, type UserSettings } from '../core/Settings';
+import { MODE_CATEGORIES, RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
+import { CHAMP_ROUNDS, CIRCUITS, RIVALS, championshipState, championshipTable, fmtTime, nextRival } from '../game/Modes';
+import type { CareerData } from '../game/Career';
+import { PERSONALITY_LABELS } from '../traffic/RacerAI';
+import { AI_DIFFICULTIES, type AiDifficulty, DIFFICULTIES, DIFFICULTY_LABELS, GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, TRAFFIC_DENSITIES, type DrivingAssists, type TrafficDensity, type UserSettings } from '../core/Settings';
 import { ACTIONS, type Action } from '../input/InputManager';
 import { BIOMES } from '../world/Biomes';
 import { statRatings } from '../vehicles/Customization';
+import { CLASS_NAMES, getVehicleDef } from '../vehicles/VehicleDefs';
 import { button, cap, cr, icon, iconButton, km, modeImage, modeVisuals, num, range, select, specifications, time, toggle } from './Presentation';
 
 const ACTION_LABELS: Record<Action, string> = {
   accelerate: 'Accelerate', brake: 'Brake / reverse', steerLeft: 'Steer left', steerRight: 'Steer right',
   handbrake: 'Handbrake / drift', nitro: 'Nitro', jump: 'Jump', camera: 'Change camera',
   reset: 'Reset car', pause: 'Pause', lookBack: 'Look behind',
+  shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)',
 };
 const KEY_NAMES: Record<string, string> = {
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
   Space: 'Space', Escape: 'Esc', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift',
 };
 const keyName = (code: string) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '');
-const classNames = { tuner: 'Tuner', drift: 'Drift', supercar: 'Supercar', muscle: 'Muscle', traffic: 'Traffic' };
 const trafficOptions = Object.entries(TRAFFIC_DENSITIES).map(([key, { label, scale }]): [string, string] =>
   [key, scale === 0 ? label : `${label} (${Math.round(scale * 100)}%)`]);
 
@@ -28,16 +32,83 @@ export function home(engine: MidnightEngine): string {
     <p>Own the road after dark.</p>
     <div class="home-actions">${button(`Drive now ${icon('drive')}`, 'quick-drive', true)}<button class="button" data-tab="Modes">Choose mode ${icon('grid')}</button></div>
   </section>
-  <div class="home-model"><span class="micro">Active vehicle</span><strong>${car.name}</strong><span>${classNames[car.archetype]} class</span></div>`;
+  <div class="home-model"><span class="micro">Active vehicle</span><strong>${car.name}</strong><span>${CLASS_NAMES[car.archetype]} class</span></div>`;
 }
 
-export function modes(mode: RunMode, environment: string, weather: string, traffic: TrafficDensity | '', defaultTraffic: TrafficDensity): string {
+export interface ModeMenuState {
+  group: ModeCategory;
+  mode: RunMode;
+  environment: string;
+  weather: string;
+  traffic: TrafficDensity | '';
+  defaultTraffic: TrafficDensity;
+  difficulty: AiDifficulty | '';
+  defaultDifficulty: AiDifficulty;
+  track: number;
+  rivalId: string;
+  arcade: 'daily' | 'shuffle';
+  career: CareerData;
+}
+
+const DIFF_LABEL: Record<AiDifficulty, string> = { easy: 'Easy — beginner friendly', normal: 'Normal', hard: 'Hard', expert: 'Expert' };
+const COMPETITIVE_AI: RunMode[] = ['sprint', 'circuit', 'elimination', 'drag', 'rival', 'championship', 'checkpoint', 'precision', 'gymkhana', 'survival'];
+
+function recordLine(mode: RunMode, st: ModeMenuState): string {
+  const rec = st.career.records;
+  const fmt = (key: string, kind: 'time' | 'num' | 'place' | 'pts') => {
+    const v = rec[key];
+    if (v === undefined) return '';
+    return kind === 'time' ? fmtTime(v) : kind === 'place' ? `P${v}` : kind === 'pts' ? `${num(v)} pts` : num(v);
+  };
+  const map: Partial<Record<RunMode, string>> = {
+    circuit: fmt(`circuit:${st.track}`, 'time') && `Best lap ${fmt(`circuit:${st.track}`, 'time')}`,
+    drag: rec.drag ? `Best ${rec.drag.toFixed(3)} s` : '', elimination: fmt('elimination', 'place') && `Best finish ${fmt('elimination', 'place')}`,
+    checkpoint: fmt('checkpoint', 'num') && `${fmt('checkpoint', 'num')} checkpoints`, precision: rec.precision ? `${Math.floor(rec.precision / 100)} gates cleared` : '',
+    gymkhana: fmt('gymkhana', 'pts'), survival: fmt('survival', 'time') && `${fmt('survival', 'time')} survived`,
+    rival: `${st.career.rivals.length} / ${RIVALS.length} rivals beaten`, championship: `${st.career.titles} title${st.career.titles === 1 ? '' : 's'}`,
+    drift: fmt('drift', 'pts'), stunt: rec.stunt ? `${rec.stunt.toFixed(2)} s airtime` : '', time: fmt('time', 'time'), sprint: fmt('sprint', 'time'),
+  };
+  const text = map[mode];
+  return text ? `<p class="mode-record">${icon('flag')} Personal record: ${text}</p>` : '';
+}
+
+function modeOptions(mode: RunMode, st: ModeMenuState): string {
+  const parts: string[] = [];
+  if (mode === 'custom') {
+    parts.push(select('Environment', 'environment', st.environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run'));
+    parts.push(select('Weather', 'weather', st.weather, ['dynamic', 'clear', 'rain'], 'run'));
+    parts.push(select('Traffic', 'traffic', st.traffic, [['', `Use settings (${TRAFFIC_DENSITIES[st.defaultTraffic].label})`], ...trafficOptions], 'run'));
+  }
+  if (mode === 'circuit') parts.push(select('Circuit', 'track', String(st.track), CIRCUITS.map((c, i): [string, string] => [String(i), `${c.name} · ${c.laps} laps`]), 'run'));
+  if (mode === 'rival') {
+    const next = nextRival(st.career);
+    const open = RIVALS.filter((r) => st.career.rivals.includes(r.id) || r.id === next.id);
+    const sel = open.find((r) => r.id === st.rivalId) ?? next;
+    parts.push(select('Rival', 'rival', sel.id, open.map((r): [string, string] => [r.id, `${r.name} "${r.nick}"${st.career.rivals.includes(r.id) ? ' · beaten' : ' · next'}`]), 'run'));
+    parts.push(`<div class="rival-card"><strong>${sel.name} "${sel.nick}"</strong><span>${PERSONALITY_LABELS[sel.personality]} · ${CLASS_NAMES[getVehicleDef(sel.car).archetype]} · ${getVehicleDef(sel.car).name}</span><p>${sel.intro}</p><span class="micro">${(sel.distance / 1000).toFixed(1)} km · ${BIOMES[sel.biome].name} · reward ${cr(sel.reward)}</span></div>`);
+  }
+  if (mode === 'championship') {
+    const ch = championshipState(st.career);
+    const table = championshipTable(ch);
+    parts.push(`<div class="rival-card"><strong>${CHAMP_ROUNDS[ch.round].name}</strong><span>${CHAMP_ROUNDS[ch.round].detail}</span>
+      <ol class="mini-standings">${table.map((r) => `<li${r.name === 'You' ? ' class="you"' : ''}><span>${r.name}</span><b>${r.points}</b></li>`).join('')}</ol>
+      ${st.career.championship ? button(`Restart series ${icon('rotate')}`, 'champ-reset') : ''}</div>`);
+  }
+  if (mode === 'arcade') parts.push(select('Objectives', 'arcade', st.arcade, [['daily', "Today's daily set"], ['shuffle', 'Shuffle (random)']], 'run'));
+  if (COMPETITIVE_AI.includes(mode)) parts.push(select('Difficulty', 'difficulty', st.difficulty, [['', `Use settings (${DIFF_LABEL[st.defaultDifficulty]})`], ...AI_DIFFICULTIES.map((d): [string, string] => [d, DIFF_LABEL[d]])], 'run'));
+  return parts.length ? `<div class="custom-options">${parts.join('')}</div>` : '';
+}
+
+export function modes(st: ModeMenuState): string {
+  const mode = st.mode;
   const selected = RUN_MODES[mode];
   const visual = modeVisuals[mode];
+  const list = (Object.keys(RUN_MODES) as RunMode[]).filter((id) => RUN_MODES[id].group === st.group);
   return `<section class="mode-page">
-    <div class="section-heading"><h1>Game modes</h1></div>
+    <div class="section-heading"><h1>Game modes</h1>
+      <div class="mode-groups" role="tablist">${(Object.keys(MODE_CATEGORIES) as ModeCategory[]).map((g) => `<button role="tab" data-group="${g}" aria-selected="${g === st.group}">${MODE_CATEGORIES[g].name}</button>`).join('')}</div></div>
     <div class="mode-layout">
-      <div class="mode-list" aria-label="Game modes">${(Object.keys(RUN_MODES) as RunMode[]).map((id) => `
+      <div class="mode-list" aria-label="${MODE_CATEGORIES[st.group].name}" style="--mode-rows:${Math.max(4, list.length)}">${list.map((id) => `
         <button class="mode-choice" data-mode="${id}" aria-pressed="${id === mode}">
           <img src="${modeImage(id)}" alt="" width="96" height="56"><span><strong>${RUN_MODES[id].name}</strong><small class="micro">${RUN_MODES[id].category}</small></span>${icon('chevron')}
         </button>`).join('')}</div>
@@ -45,12 +116,10 @@ export function modes(mode: RunMode, environment: string, weather: string, traff
         <img class="mode-image" src="${modeImage(mode)}" alt="" fetchpriority="high">
         <div class="mode-preview-inner">
           <p class="eyebrow">${selected.category} <span> / </span> ${visual.route}</p><h2>${selected.name}</h2><p>${selected.detail}</p>
-          ${mode === 'custom' ? `<div class="custom-options">
-            ${select('Environment', 'environment', environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run')}
-            ${select('Weather', 'weather', weather, ['dynamic', 'clear', 'rain'], 'run')}
-            ${select('Traffic', 'traffic', traffic, [['', `Use settings (${TRAFFIC_DENSITIES[defaultTraffic].label})`], ...trafficOptions], 'run')}
-          </div>` : `<p class="mode-objective">${icon('flag')} ${selected.target}</p>`}
-          ${button(`Start drive ${icon('drive')}`, 'drive', true)}
+          ${mode === 'custom' ? '' : `<p class="mode-objective">${icon('flag')} ${selected.target}</p>`}
+          ${recordLine(mode, st)}
+          ${modeOptions(mode, st)}
+          ${button(`${mode === 'championship' && st.career.championship ? 'Continue series' : 'Start drive'} ${icon('drive')}`, 'drive', true)}
         </div>
       </div>
     </div>
@@ -72,7 +141,7 @@ export function dealership(g: MidnightEngine, index: number, compare: boolean): 
   const action = selected ? 'Equipped' : owned ? 'Equip car' : !open ? `Unlocks at level ${car.unlockLevel}` : affordable ? 'Buy car' : 'Insufficient credits';
   return `<section class="stage-panel dealer-panel">
     <h1 class="eyebrow">Dealership</h1>
-    <div class="dealer-index"><span class="micro">${classNames[car.archetype]} / ${String(index + 1).padStart(2, '0')} of ${String(cars.length).padStart(2, '0')}</span><div>${iconButton('Previous car', 'prev-car', 'left')}${iconButton('Next car', 'next-car', 'chevron')}</div></div>
+    <div class="dealer-index"><span class="micro">${CLASS_NAMES[car.archetype]} / ${String(index + 1).padStart(2, '0')} of ${String(cars.length).padStart(2, '0')}</span><div>${iconButton('Previous car', 'prev-car', 'left')}${iconButton('Next car', 'next-car', 'chevron')}</div></div>
     <h2 class="vehicle-title">${car.name}</h2><p class="vehicle-description">${car.description}</p>
     <div class="dealer-specs">${specifications(stats).map(([label, value]) => `<div><span class="micro">${label}</span><strong>${value}</strong></div>`).join('')}</div>
     <button class="compare-toggle" data-act="compare-car" aria-pressed="${compare}" ${selected ? 'disabled' : ''}><i></i>Compare with ${active.name}</button>
@@ -112,23 +181,41 @@ export function challengeScreen(engine: MidnightEngine): string {
   `).join('')}</div></section>`;
 }
 
+const ASSIST_LABELS: Record<keyof DrivingAssists, [string, string]> = {
+  steering: ['Steering assist', 'Helps through ordinary corners and straightens the car after a lane change.'],
+  recovery: ['Automatic recovery', 'Keeps speed through minor knocks and resets the car when it is stuck.'],
+  drift: ['Drift assist', 'Easier drift entry, holds a steady angle while Shift is held, smooth exit.'],
+  stability: ['Stability assist', 'Extra grip and steadier steering during normal driving.'],
+  autoTransmission: ['Automatic transmission', 'Off: change gear yourself with the shift keys (W up, Q down by default).'],
+};
+
 export function settings(g: MidnightEngine, inRun: boolean): string {
   const s = g.getSettings();
   const switcher = (key: keyof UserSettings, label: string) => toggle(label, key, !!s[key], 'setting');
   const slider = (key: keyof UserSettings, label: string, min = 0, max = 1, multiplier = false) => range(label, key, Number(s[key]), min, max, 0.05, 'setting', multiplier ? '×' : '%', multiplier ? 1 : 100);
+  const assist = (key: keyof DrivingAssists) => `<label class="form-row" title="${ASSIST_LABELS[key][1]}"><span>${ASSIST_LABELS[key][0]}</span><input type="checkbox" data-assist="${key}" ${s.assists[key] ? 'checked' : ''}></label>`;
   return `<div class="settings-grid">
-    <div><h2>Display</h2>
+    <div><h2>Driving</h2>
+      ${select('Driving difficulty', 'difficulty', s.difficulty, DIFFICULTIES.map((d) => [d, DIFFICULTY_LABELS[d]]), 'setting')}
+      <p class="setting-help" data-difficulty-help>${difficultyHelp(s.difficulty)}</p>
+      ${range('Steering sensitivity', 'steeringSensitivity', s.steeringSensitivity, 0, 2, 0.05, 'setting', '%', 100)}
+      <p class="setting-help">100% is the v1.1 steering. The new default is 145%.</p>
+      <h2>Driving assists</h2>
+      <div data-assists>${(Object.keys(ASSIST_LABELS) as (keyof DrivingAssists)[]).map(assist).join('')}</div>
+      <h2>Handling</h2>
+      ${select('Handling preset', 'handling', s.handling, HANDLING_MODES.map((m) => [m, HANDLING_LABELS[m]]), 'setting')}
+      <p class="setting-help" data-handling-help>${handlingHelp(s.handling)}</p>
+      ${select('AI opponents', 'aiDifficulty', s.aiDifficulty, AI_DIFFICULTIES.map((d) => [d, d === 'easy' ? 'Easy — beginner friendly' : cap(d)]), 'setting')}
+      <h2>Traffic</h2>${select('Traffic density', 'trafficDensity', s.trafficDensity, trafficOptions, 'setting')}
+      <p class="setting-help">Used for Endless Drive, Zen-free roaming and Custom Runs that follow Settings. Race circuits never have civilian traffic.</p>
+    </div><div><h2>Display</h2>
       ${select('Graphics quality', 'quality', s.quality, Object.keys(GRAPHICS_PRESETS), 'setting')}
       ${select('Speed units', 'units', s.units, [['kmh', 'km/h'], ['mph', 'mph']], 'setting')}
       ${slider('resolutionScale', 'Resolution scale', 0.5, 1.5, true)}
       ${switcher('adaptiveResolution', 'Adaptive resolution')}${switcher('shadows', 'Shadows')}${switcher('bloom', 'Bloom')}${switcher('reflections', 'Reflections')}${switcher('showFps', 'Show FPS')}
-      <h2>Sound</h2>${slider('masterVolume', 'Master volume')}${slider('engineVolume', 'Engine volume')}${slider('effectsVolume', 'Effects volume')}
-    </div><div><h2>Handling</h2>
-      ${select('Handling preset', 'handling', s.handling, HANDLING_MODES.map((m) => [m, HANDLING_LABELS[m]]), 'setting')}
-      <p class="setting-help" data-handling-help>${handlingHelp(s.handling)}</p>
-      <h2>Camera & motion</h2>${slider('cameraDistance', 'Camera distance', 0.8, 1.3, true)}${slider('cameraShake', 'Camera shake')}${switcher('reducedMotion', 'Reduced motion')}
-      <h2>Traffic</h2>${select('Traffic density', 'trafficDensity', s.trafficDensity, trafficOptions, 'setting')}
-      <p class="setting-help">Used for Endless Drive and Custom Runs that follow Settings.</p>
+      <h2>Camera & motion</h2>${slider('cameraDistance', 'Camera distance', 0.8, 1.3, true)}${slider('cameraShake', 'Camera shake (0 = off)')}
+      ${switcher('motionBlur', 'Motion blur')}${switcher('speedEffects', 'Speed effects')}${switcher('reducedMotion', 'Reduced motion')}
+      <h2>Sound</h2>${slider('masterVolume', 'Master volume')}${slider('musicVolume', 'Music')}${slider('engineVolume', 'Engine')}${slider('effectsVolume', 'Sound effects')}${slider('ambienceVolume', 'Ambience')}
       <h2>Save data</h2>
       ${button('Export save', 'export-save')}
       ${inRun ? '<p>Return to the main menu to import a save.</p>' : `<label class="button file-button">Import save <input type="file" aria-label="Import save" accept=".json,application/json" data-import></label><p>Importing replaces your current save.</p>`}
@@ -137,6 +224,12 @@ export function settings(g: MidnightEngine, inRun: boolean): string {
       ${button('Reset controls', 'reset-keys')}
       <h2>Controller</h2><p>Triggers drive, left stick steers. A drifts, B boosts, Y jumps, X switches camera. Bumpers look behind, Back resets, Start pauses.</p>
     </div></div>`;
+}
+
+export function difficultyHelp(mode: UserSettings['difficulty']): string {
+  if (mode === 'casual') return 'Strong steering help, very forgiving knocks and quick automatic recovery.';
+  if (mode === 'expert') return 'Light help only. Steering, drift and stability assists start switched off.';
+  return 'Balanced help for keyboard driving. Choosing a difficulty resets the assist switches below.';
 }
 
 export function handlingHelp(mode: UserSettings['handling']): string {

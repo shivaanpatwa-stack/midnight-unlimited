@@ -106,8 +106,25 @@ function layoutDetails(s: BodySampler, body: THREE.Mesh, glass: THREE.Mesh | nul
         out.headPos.push(V(sd * W * 0.3, y + 0.08, z + 0.12));
         break;
       }
+      case 'quad':
+        // Two lamps stacked in a tall chrome bezel (classic) / twin projectors (modern).
+        add('head', V(sd * W * 0.33, b.noseH - 0.16, L2 - 0.06), V(-sd * 0.2, -0.1, -1), 0.24, 0.3, flip);
+        out.headPos.push(V(sd * W * 0.33, b.noseH - 0.12, L2 - 0.01), V(sd * W * 0.33, b.noseH - 0.24, L2 - 0.01));
+        break;
+      case 'strip':
+        // Slim corner lamps joined by a full-width light blade (added below).
+        add('head', V(sd * W * 0.34, b.noseH - 0.06, L2 - 0.2), V(-sd * 0.45, -0.55, -1), 0.4, 0.075, flip);
+        out.headPos.push(V(sd * W * 0.36, b.noseH - 0.06, L2 - 0.12));
+        break;
+      case 'split':
+        // Thin running-light blade on top, main lamps lower in the bumper.
+        add('head', V(sd * W * 0.32, b.noseH - 0.05, L2 - 0.12), V(-sd * 0.35, -0.5, -1), 0.46, 0.06, flip);
+        add('head', V(sd * W * 0.34, b.noseH - 0.2, L2 - 0.03), V(-sd * 0.25, -0.1, -1), 0.3, 0.12, flip);
+        out.headPos.push(V(sd * W * 0.34, b.noseH - 0.2, L2 + 0.01));
+        break;
     }
   }
+  if (b.headlights === 'strip') add('head', V(0, b.noseH - 0.035, L2 - 0.05), V(0, -0.6, -1), W * 0.42, 0.03, false, UP, [16, 2]);
   if (b.headlights === 'popup') {
     // Raised pods with a forward-facing lens; small amber-free lower lamps in the bumper.
     const parts: THREE.BufferGeometry[] = [];
@@ -139,8 +156,23 @@ function layoutDetails(s: BodySampler, body: THREE.Mesh, glass: THREE.Mesh | nul
         add('tail', V(sd * W * 0.3, y - 0.13, -L2 + 0.08), V(sd * 0.3, -0.12, 1), 0.46, 0.2, flip);
         out.tailPos.push(V(sd * W * 0.32, y - 0.12, -L2 - 0.03));
         break;
+      case 'full':
+        // Corner sections of a full-width bar (the centre is added below).
+        add('tail', V(sd * W * 0.36, y - 0.11, -L2 + 0.08), V(sd * 0.35, -0.15, 1), 0.36, 0.09, flip);
+        out.tailPos.push(V(sd * W * 0.36, y - 0.11, -L2 - 0.03));
+        break;
+      case 'quad':
+        add('tail', V(sd * W * 0.29, y - 0.14, -L2 + 0.06), V(sd * 0.2, -0.12, 1), 0.48, 0.15, flip);
+        out.tailPos.push(V(sd * W * 0.24, y - 0.14, -L2 - 0.03), V(sd * W * 0.38, y - 0.14, -L2 - 0.03));
+        break;
+      case 'vertical':
+        // Tall lamps wrapping the rear corners.
+        add('tail', V(sd * (W * 0.5 - 0.1), y - 0.2, -L2 + 0.12), V(sd * 0.7, -0.05, 1), 0.16, 0.36, flip);
+        out.tailPos.push(V(sd * (W * 0.5 - 0.08), y - 0.2, -L2 + 0.02));
+        break;
     }
   }
+  if (b.taillights === 'full') add('tail', V(0, b.tailH - 0.11, -L2 + 0.03), V(0, -0.15, 1), W * 0.5, 0.05, false, UP, [16, 2]);
   if (!full) return out;
 
   // ---- grille & intakes ----
@@ -188,7 +220,7 @@ function layoutDetails(s: BodySampler, body: THREE.Mesh, glass: THREE.Mesh | nul
 
   // ---- exhaust tips (sit on the rear surface) ----
   const ey = s.sill(-L2 + 0.05) + 0.04;
-  out.exhausts = exhaustPositions(b, ey, L2).map((p) => p.setZ(surfaceZ(p.x, p.y, false) - 0.02));
+  out.exhausts = exhaustPositions(b, ey, L2).map((p) => (b.exhaust === 'side' ? p : p.setZ(surfaceZ(p.x, p.y, false) - 0.02)));
   return out;
 }
 
@@ -413,6 +445,133 @@ export class VehicleVisual {
       sp.scale.setScalar(0.5);
       this.body.add(sp);
     }
+    // ---- v1.2 body features (data-driven from BodyStyle) ----
+    const W = b.width;
+    if (st.roof === 'open') {
+      // Open cockpit: a dark tub opening on the body top, seat backs, headrests and the wheel.
+      const z0 = b.rearGlassZ + 0.08, z1 = b.windshieldZ - 0.1, n = 12;
+      const verts: number[] = [], idx: number[] = [];
+      for (let i = 0; i <= n; i++) {
+        const z = z0 + (z1 - z0) * (i / n);
+        const hw = s.cabinBase(z).w * 0.92 * Math.min(1, Math.sin(Math.PI * (0.06 + 0.88 * i / n)) * 1.8);
+        const y = s.top(z) + 0.004;
+        verts.push(-hw, y, z, hw, y, z);
+        if (i < n) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      }
+      const tubTop = new THREE.BufferGeometry();
+      tubTop.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      tubTop.setIndex(idx);
+      tubTop.computeVertexNormals();
+      this.body.add(new THREE.Mesh(tubTop, new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.95, side: THREE.DoubleSide })));
+      const top = s.top(seatZ);
+      const seatsUp: THREE.BufferGeometry[] = [];
+      for (const sd of [-1, 1]) {
+        seatsUp.push(box(0.42, 0.34, 0.09, sd * seatX, top + 0.12, seatZ - 0.24, -0.2));
+        seatsUp.push(box(0.24, 0.16, 0.1, sd * seatX, top + 0.34, seatZ - 0.3, -0.2));
+      }
+      this.body.add(new THREE.Mesh(merge(seatsUp), seatMat));
+      const sw = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.022, 8, 24), trim);
+      sw.position.set(seatX, s.top(dashZ) + 0.1, dashZ - 0.22);
+      sw.rotation.x = -0.6;
+      this.body.add(sw);
+      if (st.rollHoops) {
+        const hoops: THREE.BufferGeometry[] = [];
+        for (const sd of [-1, 1]) {
+          hoops.push(new THREE.TorusGeometry(0.17, 0.024, 8, 18, Math.PI).translate(sd * seatX, top + 0.24, seatZ - 0.44));
+          for (const dx of [-0.17, 0.17]) hoops.push(new THREE.CylinderGeometry(0.024, 0.024, 0.25, 8).translate(sd * seatX + dx, top + 0.115, seatZ - 0.44));
+        }
+        this.body.add(new THREE.Mesh(merge(hoops), chrome));
+      }
+    }
+    if (st.roofRack) {
+      const zA = b.roofFrontZ - 0.12, zB = b.roofRearZ + 0.12, y = b.roofH + 0.07;
+      const xr = s.cabinBase((zA + zB) / 2).w * (1 - s.st.tumblehome) * 0.8;
+      const rack: THREE.BufferGeometry[] = [];
+      for (const sd of [-1, 1]) {
+        rack.push(box(0.04, 0.035, zA - zB, sd * xr, y, (zA + zB) / 2));
+        for (const z of [zA - 0.04, zB + 0.04]) rack.push(box(0.05, 0.08, 0.06, sd * xr, y - 0.04, z));
+      }
+      for (const z of [zA - 0.4, (zA + zB) / 2, zB + 0.4]) rack.push(box(xr * 2 + 0.06, 0.022, 0.05, 0, y + 0.025, z));
+      // Brushed aluminium so the rails read against dark paint.
+      this.body.add(new THREE.Mesh(merge(rack), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.85, roughness: 0.35 })));
+    }
+    if (st.rallyLights) {
+      // Bar of four auxiliary lamps in front of the grille; lenses follow the headlight colour.
+      const yB = b.noseH - 0.15, zB = s.L2 + 0.05;
+      const pod: THREE.BufferGeometry[] = [box(W * 0.74, 0.03, 0.035, 0, yB - 0.085, zB - 0.03)];
+      const lens: THREE.BufferGeometry[] = [];
+      for (const f of [-0.3, -0.1, 0.1, 0.3]) {
+        pod.push(new THREE.CylinderGeometry(0.075, 0.068, 0.08, 18).rotateX(Math.PI / 2).translate(f * W, yB, zB));
+        lens.push(new THREE.CircleGeometry(0.063, 18).translate(f * W, yB, zB + 0.041));
+        const sp = new THREE.Sprite(this.glowHeadMat);
+        sp.position.set(f * W, yB, zB + 0.1);
+        sp.scale.setScalar(0.22);
+        this.body.add(sp);
+      }
+      this.body.add(new THREE.Mesh(merge(pod), trim));
+      const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
+      this.headMats.push(lensMat);
+      this.body.add(new THREE.Mesh(merge(lens), lensMat));
+    }
+    if (st.mudflaps) {
+      const flaps: THREE.BufferGeometry[] = [];
+      for (const z of [s.zF - s.Ra - 0.06, s.zR - s.Ra - 0.06]) for (const sd of [-1, 1]) flaps.push(box(b.wheelWidth + 0.05, 0.3, 0.012, sd * b.track / 2, 0.26, z));
+      this.body.add(new THREE.Mesh(merge(flaps), this.secondary));
+    }
+    if (st.sidePipes) {
+      const zA = s.zF - s.Ra - 0.06, zB = s.zR + b.wheelRadius + 0.2;
+      const pipes: THREE.BufferGeometry[] = [];
+      for (const sd of [-1, 1]) pipes.push(new THREE.CapsuleGeometry(0.045, zA - zB, 4, 12).rotateX(Math.PI / 2).translate(sd * (W / 2 + 0.05), b.clearance + 0.1, (zA + zB) / 2));
+      this.body.add(new THREE.Mesh(merge(pipes), chrome));
+    }
+    if (st.fin) {
+      // Shark fin on the spine of the rear glass / engine cover.
+      const base = (z: number) => (z > b.rearGlassZ ? s.roofLine(z) : s.top(z));
+      const zA = b.roofRearZ + 0.02, zB = -s.L2 + 0.32;
+      const shape = new THREE.Shape();
+      shape.moveTo(zA, base(zA) - 0.005);
+      shape.lineTo(zB + 0.06, base(zB) + 0.19);
+      shape.lineTo(zB, base(zB) + 0.17);
+      for (let i = 0; i <= 8; i++) { const z = zB + (zA - zB) * (i / 8); shape.lineTo(z, base(z) - 0.01); }
+      const fin = new THREE.ExtrudeGeometry(shape, { depth: 0.018, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(0.009, 0, 0);
+      const m = new THREE.Mesh(fin, this.paint);
+      m.castShadow = shadows;
+      this.body.add(m);
+    }
+    if (st.canards) {
+      const fins: THREE.BufferGeometry[] = [];
+      for (const sd of [-1, 1]) for (const [dy, len] of [[0.2, 0.2], [0.31, 0.15]] as const) fins.push(box(len, 0.012, 0.11, sd * (W / 2 - 0.1), b.clearance + dy, s.L2 - 0.24, 0, sd * 0.35, sd * 0.18));
+      this.body.add(new THREE.Mesh(merge(fins), carbon));
+    }
+    if (st.accent !== undefined) {
+      // Thin accent light line along each sill, traced on the actual body side.
+      const ray = new THREE.Raycaster();
+      const accentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(st.accent).multiplyScalar(1.5) });
+      const zA = s.zF - s.Ra - 0.12, zB = s.zR + s.Ra + 0.12;
+      const strips: THREE.BufferGeometry[] = [];
+      for (const sd of [-1, 1]) {
+        const verts: number[] = [];
+        const idx: number[] = [];
+        const n = 10;
+        for (let i = 0; i <= n; i++) {
+          const z = zB + (zA - zB) * (i / n);
+          const y = s.sill(z) + 0.07;
+          ray.set(V(sd * (W + 1), y, z), V(-sd, 0, 0));
+          const hit = ray.intersectObject(bodyMesh, false)[0];
+          const x = hit ? hit.point.x + sd * 0.004 : sd * s.halfWidth(z);
+          verts.push(x, y - 0.009, z, x, y + 0.009, z);
+          if (i < n) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        g.setIndex(idx);
+        strips.push(g);
+      }
+      const m = new THREE.Mesh(merge(strips), accentMat);
+      (m.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+      this.body.add(m);
+    }
+
     // Exhaust tips: polished outer pipe and a dark inner.
     this.exhausts = lay.exhausts;
     const tipMat = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.25, side: THREE.DoubleSide });
@@ -562,6 +721,25 @@ export class VehicleVisual {
   }
 
   /** Visual state updates (called every render frame). */
+  /**
+   * Free this car's GPU resources (geometry, materials, shadow map). Cached wheel/tyre geometry,
+   * shared textures, sprite geometry and the effects' materials are left alone.
+   */
+  dispose(): void {
+    this.root.removeFromParent();
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!(o instanceof THREE.Sprite) && mesh.geometry && !mesh.geometry.userData.shared) geos.add(mesh.geometry);
+      const mat = mesh.material;
+      if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) if (!m.userData.shared) mats.add(m);
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    this.headlightSpot.shadow?.map?.dispose();
+  }
+
   setLights(brake: number, headlightsOn = true): void {
     const k = 1.15 + brake * 2.4;
     this.tailMat.color.setRGB(k, k, k);

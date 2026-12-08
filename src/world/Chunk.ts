@@ -82,6 +82,7 @@ let shared: {
   gantry: THREE.BufferGeometry;
   gantrySign: THREE.BufferGeometry;
   portal: THREE.BufferGeometry;
+  marker: THREE.BufferGeometry;
 } | null = null;
 
 function colorize(g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
@@ -193,10 +194,20 @@ function buildShared() {
     new THREE.BoxGeometry(40, 30, 2).translate(pw + 20, 10, 1),
     new THREE.BoxGeometry(pw * 2, 18, 2).translate(0, 7.2 + 9, 1),
   ])!;
-  shared = { pole, head, pool, building, neon, tree, pillar, tank, ramp, rampLights, gantry, gantrySign, portal };
+  // Reflector post on the barrier top: a small bright tab that streams past at speed.
+  const marker = mergeGeometries([
+    new THREE.BoxGeometry(0.07, 0.34, 0.07).translate(0, 1.12, 0),
+    new THREE.BoxGeometry(0.1, 0.12, 0.09).translate(0, 1.24, 0),
+  ])!;
+  shared = { pole, head, pool, building, neon, tree, pillar, tank, ramp, rampLights, gantry, gantrySign, portal, marker };
 }
 
-const CAP = { poles: 30, pools: 34, buildings: 44, neon: 30, trees: 140, pillars: 12, tanks: 10 };
+/** How far scenery may reach from the barrier: open roads 140 m, circuits 60 m, the short park 28 m. */
+function sideReach(road: Road): number {
+  return road.loopLength === 0 ? 140 : road.loopLength < 2000 ? 28 : 60;
+}
+
+const CAP = { poles: 30, pools: 34, buildings: 44, neon: 30, trees: 140, pillars: 12, tanks: 10, markers: 18 };
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -229,6 +240,7 @@ export class Chunk {
   private inst: {
     poles: THREE.InstancedMesh; heads: THREE.InstancedMesh; pools: THREE.InstancedMesh; buildings: THREE.InstancedMesh;
     neon: THREE.InstancedMesh; trees: THREE.InstancedMesh; pillars: THREE.InstancedMesh; tanks: THREE.InstancedMesh;
+    markers: THREE.InstancedMesh;
   };
   private buildingSeed: THREE.InstancedBufferAttribute;
   private neonCell: THREE.InstancedBufferAttribute;
@@ -278,6 +290,7 @@ export class Chunk {
       trees: im(S.tree, mats.tree, CAP.trees),
       pillars: im(S.pillar, mats.pillar, CAP.pillars),
       tanks: im(S.tank, mats.tank, CAP.tanks),
+      markers: im(S.marker, mats.marker, CAP.markers),
     };
     this.inst.pools.renderOrder = 2;
     // Per-instance attributes need a geometry per chunk (cheap clone sharing nothing large).
@@ -304,7 +317,7 @@ export class Chunk {
 
   /** Far chunks drop small details. */
   setDetail(near: boolean): void {
-    for (const mesh of [this.inst.trees, this.inst.pools, this.inst.poles, this.inst.tanks]) mesh.visible = near && mesh.count > 0;
+    for (const mesh of [this.inst.trees, this.inst.pools, this.inst.poles, this.inst.tanks, this.inst.markers]) mesh.visible = near && mesh.count > 0;
   }
 
   build(index: number, road: Road, origin: THREE.Vector3, density: number): void {
@@ -358,19 +371,21 @@ export class Chunk {
       // Curvature, to stop terrain folding on the inside of tight bends.
       const hPrev = road.getSample(i0 + r - 1).heading, hNext = road.getSample(i0 + r + 1).heading;
       const k = (hNext - hPrev) / (2 * STEP);
-      const maxInside = Math.abs(k) > 1e-5 ? clamp(0.85 / Math.abs(k) - BARRIER, 18, 140) : 140;
-      const dists = [0.45, 4, 16, 50, 140];
+      // Loops (circuit / park) bring other parts of the track close: keep the ground strip narrower.
+      const sideCap = sideReach(road);
+      const maxInside = Math.abs(k) > 1e-5 ? clamp(0.85 / Math.abs(k) - BARRIER, 18, sideCap) : sideCap;
+      const dists = [0.45, 4, 16, Math.min(50, sideCap * 0.45), sideCap];
       // Left terrain (cols ordered by increasing d => far left first)
       for (let c = 0; c < 5; c++) {
         let dist = dists[4 - c];
-        if (k > 0) dist = Math.min(dist, maxInside * (dist / 140) + (c === 4 ? 0.45 : 0));
+        if (k > 0) dist = Math.min(dist, maxInside * (dist / sideCap) + (c === 4 ? 0.45 : 0));
         const y = Road.sideProfile(smp, -1, dist) - 0.3 - (dist > 3 ? smp.waterLeft * 4 : 0);
         at(-BARRIER - dist, y, this.terrainL, c);
         this.terrainL.color(r, c, dist > 40 ? groundFar : ground);
       }
       for (let c = 0; c < 5; c++) {
         let dist = dists[c];
-        if (k < 0) dist = Math.min(dist, maxInside * (dist / 140) + (c === 0 ? 0.45 : 0));
+        if (k < 0) dist = Math.min(dist, maxInside * (dist / sideCap) + (c === 0 ? 0.45 : 0));
         const y = Road.sideProfile(smp, 1, dist) - 0.3 - (dist > 3 ? smp.waterRight * 4 : 0);
         at(BARRIER + dist, y, this.terrainR, c);
         this.terrainR.color(r, c, dist > 40 ? groundFar : ground);
@@ -425,7 +440,7 @@ export class Chunk {
     this.placeAtS(this.meshes.gantrySign, road, info.gantryS, 0, 0, ox, oz, hasGantry);
 
     // ---- instanced props ----
-    let nPole = 0, nPool = 0, nBld = 0, nNeon = 0, nTree = 0, nPil = 0, nTank = 0;
+    let nPole = 0, nPool = 0, nBld = 0, nNeon = 0, nTree = 0, nPil = 0, nTank = 0, nMark = 0;
     const I = this.inst;
     const lampCol = new THREE.Color(def.lightColor);
     const sAbs0 = index * 200;
@@ -467,6 +482,12 @@ export class Chunk {
       }
     }
 
+    // Reflector posts on both barrier tops every 25 m (absolute spacing, so they line up across chunks).
+    for (let s = 12.5; s < 200 && nMark + 1 < CAP.markers; s += 25) {
+      placeProp(I.markers, nMark++, sAbs0 + s, -BARRIER, 0, 0, 1, 1, 1);
+      placeProp(I.markers, nMark++, sAbs0 + s, BARRIER, 0, 0, 1, 1, 1);
+    }
+
     // Elevated pillars
     for (let s = 12; s < 200 && nPil < CAP.pillars; s += 25) {
       const sAbs = sAbs0 + s;
@@ -490,6 +511,7 @@ export class Chunk {
           const depth = rng.range(12, 30);
           const near = info.biome === 'city' ? 4 : 8;
           const dist = near + rng.range(0, 18) + depth / 2;
+          if (dist + depth / 2 > sideReach(road)) continue;
           // Avoid the inside of bends.
           const hA = road.pointAt(sAbs - 20, tmpPt).heading, hB = road.pointAt(sAbs + 20, tmpPt).heading;
           const kk = (hB - hA) / 40;
@@ -535,6 +557,7 @@ export class Chunk {
         if (water > 0.4) continue;
         const sAbs = sAbs0 + rng.range(0, 200);
         const dist = 3 + rng.range(0, 1) * rng.range(0, 70);
+        if (dist > sideReach(road)) continue;
         const hA = road.pointAt(sAbs - 15, tmpPt).heading, hB = road.pointAt(sAbs + 15, tmpPt).heading;
         const kk = (hB - hA) / 30;
         if (kk * -side > 0 && Math.abs(kk) > 1e-4 && dist > 0.7 / Math.abs(kk) - BARRIER) continue;
@@ -559,6 +582,7 @@ export class Chunk {
     fin(I.trees, nTree);
     fin(I.pillars, nPil);
     fin(I.tanks, nTank);
+    fin(I.markers, nMark);
     this.buildingSeed.needsUpdate = true;
     this.neonCell.needsUpdate = true;
 

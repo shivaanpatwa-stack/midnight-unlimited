@@ -8,7 +8,10 @@
 import * as THREE from 'three';
 import { Rng, clamp, damp } from '../core/rng';
 import { BARRIER, LANES, LANE_WIDTH, Road, type RoadPoint } from '../world/Road';
-import { TRAFFIC_BODIES, TRAFFIC_COLORS, getVehicleDef } from '../vehicles/VehicleDefs';
+import { TRAFFIC_BODIES, TRAFFIC_COLORS, VEHICLES, getVehicleDef, type BodyShape } from '../vehicles/VehicleDefs';
+import { computeStats, defaultCustomization } from '../vehicles/Customization';
+import { RacerBrain, matchStats, type Personality } from './RacerAI';
+import type { AiDifficulty } from '../core/Settings';
 import { trafficGeometry } from '../vehicles/VehicleBuilder';
 import { glowTexture } from '../world/Textures';
 import type { PhysicsWorld, ContactResult } from '../physics/PhysicsWorld';
@@ -41,6 +44,16 @@ export interface RoadAgent {
   nearMissDone: boolean;
   halfLength: number;
   halfWidth: number;
+  /** v1.2 racing: brain (null for civilians), display name, results. */
+  brain: RacerBrain | null;
+  name: string;
+  carId: string;
+  finishTime: number;
+  eliminated: boolean;
+  launchDelay: number;
+  thinkTimer: number;
+  /** Visual yaw offset (drift specialist). */
+  slide: number;
   // interpolation (absolute coords)
   px: number;
   pz: number;
@@ -61,7 +74,36 @@ const DENSITY: Record<BiomeId, number> = {
   highway: 1, mountain: 0.35, city: 1, industrial: 0.7, expressway: 1, coastal: 0.6, forest: 0.4,
 };
 const FIRST_CIVILIAN_LANE = 1; // Leave the left lane open for passing.
+
+function nearestLane(d: number): number {
+  let best = 0;
+  for (let i = 1; i < LANES.length; i++) if (Math.abs(LANES[i] - d) < Math.abs(LANES[best] - d)) best = i;
+  return best;
+}
 const SPAWN_SPACING = 40; // Longitudinal distance across all lanes.
+
+/** Rival car slots available for races (visuals and colliders are rebuilt per race). */
+export const RIVAL_SLOTS = 7;
+
+export interface RivalEntry {
+  carId: string;
+  name: string;
+  personality: Personality;
+  difficulty: AiDifficulty;
+  color?: number;
+}
+
+export interface RaceSetup {
+  start: number;
+  /** Total race distance in metres (laps × loop length for circuits). */
+  distance: number;
+  rivals: RivalEntry[];
+  seed: number;
+  /** Grid slots [lane, row] (row −1 = 9 m ahead of the player, 0 = level, 1 = behind). */
+  grid?: [number, number][];
+  /** The player's stats: rivals are balanced towards them (omit for raw car stats). */
+  match?: import('../vehicles/VehicleDefs').HandlingStats;
+}
 
 export interface NearMissInfo {
   agent: RoadAgent;
@@ -92,7 +134,11 @@ export class TrafficManager {
   private quietEnd: number | null = null;
   private raceFinish = Infinity;
   private contactRng: Rng;
-  private readonly rivals = ['meridian-z', 'vesper-rs', 'nocturne-gt'];
+  private readonly rivals = ['meridian-z', 'vesper-rs', 'nocturne-gt', 'raiden-kai', 'chrono-84', 'warhound-v8', 'kestrel-600s'];
+  private bodyMat: THREE.MeshStandardMaterial;
+  /** Seconds since the race lights went green (rivals wait for their launch reaction). */
+  raceTime = 0;
+  private raceActive = false;
   private pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, fx: 0, fz: 1, rx: -1, rz: 0, slope: 0 };
   private densityScale = 0;
   enabled = true;
@@ -104,42 +150,79 @@ export class TrafficManager {
     this.rng = new Rng(seed ^ 0xbeef);
     this.quietRng = new Rng(seed ^ 0x254e);
     this.contactRng = new Rng(seed ^ 0xfa23);
-    const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.35, envMapIntensity: 1.2 });
-    for (let i = 0; i < maxCount + this.rivals.length; i++) {
+    this.bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.35, envMapIntensity: 1.2 });
+    for (let i = 0; i < maxCount + RIVAL_SLOTS; i++) {
       const bi = i % TRAFFIC_BODIES.length;
       const racer = i >= maxCount ? getVehicleDef(this.rivals[i - maxCount]) : null;
       const shape = racer?.body ?? TRAFFIC_BODIES[bi];
-      const geo = trafficGeometry(shape, racer ? 10 + i - maxCount : bi, racer?.defaultColor ?? TRAFFIC_COLORS[(i * 3 + 1) % TRAFFIC_COLORS.length]);
-      const g = new THREE.Group();
-      const body = new THREE.Mesh(geo.body, bodyMat);
-      body.castShadow = false;
-      g.add(body);
-      g.add(new THREE.Mesh(geo.head, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.36, 1.3), map: geo.headMap, transparent: true, alphaTest: 0.3 })));
-      const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.2, 1.2), map: geo.tailMap, transparent: true, alphaTest: 0.3 });
-      g.add(new THREE.Mesh(geo.tail, tailMat));
-      const tailGlow = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5 });
-      for (const p of geo.tailPos) {
-        const sp = new THREE.Sprite(tailGlow);
-        sp.position.copy(p);
-        sp.scale.setScalar(1.1);
-        g.add(sp);
-      }
-      // Headlight splash on the road ahead (fake light, no real light cost).
-      const splash = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.2, 9).rotateX(-Math.PI / 2).translate(0, 0.06, shape.length / 2 + 5),
-        new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0x6a6450, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      g.add(splash);
-      g.visible = false;
-      this.group.add(g);
-      this.visuals.push({ group: g, tailMat, tailGlow });
+      const visual = this.buildVisual(shape, racer ? 100 + VEHICLES.indexOf(racer) : bi, racer?.defaultColor ?? TRAFFIC_COLORS[(i * 3 + 1) % TRAFFIC_COLORS.length]);
+      this.group.add(visual.group);
+      this.visuals.push(visual);
       this.agents.push({
         id: i, active: false, rival: racer !== null, finished: false, colliderActive: false, s: 0, d: 0, y: 0, vy: 0, speed: 0, targetSpeed: 0, cruiseSpeed: 0, targetD: 0, laneIndex: 0,
         braking: false, laneTimer: 0, knockVd: 0, knockYaw: 0, knockSpin: 0, hitCooldown: 0, passedRel: 0, nearMissDone: false,
         halfLength: shape.length / 2, halfWidth: shape.width / 2, px: 0, pz: 0, py: 0, pyaw: 0, x: 0, z: 0, yaw: 0,
+        brain: null, name: racer?.name ?? '', carId: racer?.id ?? '', finishTime: 0, eliminated: false, launchDelay: 0, thinkTimer: 0, slide: 0,
       });
       physics.addBox(i, shape.width / 2, 0.7, shape.length / 2);
       physics.setEnabled(i, false);
+    }
+  }
+
+  private buildVisual(shape: BodyShape, bodyIndex: number, color: number): TrafficVisual {
+    const geo = trafficGeometry(shape, bodyIndex, color);
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(geo.body, this.bodyMat);
+    body.castShadow = false;
+    g.add(body);
+    g.add(new THREE.Mesh(geo.head, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.36, 1.3), map: geo.headMap, transparent: true, alphaTest: 0.3 })));
+    const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.2, 1.2), map: geo.tailMap, transparent: true, alphaTest: 0.3 });
+    g.add(new THREE.Mesh(geo.tail, tailMat));
+    const tailGlow = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5 });
+    for (const p of geo.tailPos) {
+      const sp = new THREE.Sprite(tailGlow);
+      sp.position.copy(p);
+      sp.scale.setScalar(1.1);
+      g.add(sp);
+    }
+    // Headlight splash on the road ahead (fake light, no real light cost).
+    const splash = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 9).rotateX(-Math.PI / 2).translate(0, 0.06, shape.length / 2 + 5),
+      new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0x6a6450, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    g.add(splash);
+    g.visible = false;
+    return { group: g, tailMat, tailGlow };
+  }
+
+  /** Put the given cars in the rival slots (rebuilds visuals / colliders only when the car changes). */
+  setRivals(entries: RivalEntry[]): void {
+    for (let k = 0; k < RIVAL_SLOTS; k++) {
+      const a = this.agents[this.maxCount + k];
+      const e = entries[k];
+      if (!e) continue;
+      const def = getVehicleDef(e.carId);
+      const color = e.color ?? def.defaultColor;
+      if (a.carId !== def.id || (e.color !== undefined)) {
+        const old = this.visuals[a.id];
+        old.group.removeFromParent();
+        old.group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.material && m.material !== this.bodyMat) (m.material as THREE.Material).dispose();
+          if (o === old.group.children.at(-1)) m.geometry.dispose();
+        });
+        const visual = this.buildVisual(def.body, 100 + VEHICLES.indexOf(def), color);
+        this.group.add(visual.group);
+        this.visuals[a.id] = visual;
+        a.carId = def.id;
+        a.halfLength = def.body.length / 2;
+        a.halfWidth = def.body.width / 2;
+        this.physics.removeBox(a.id);
+        this.physics.addBox(a.id, a.halfWidth, 0.7, a.halfLength);
+        this.physics.setEnabled(a.id, false);
+        a.colliderActive = false;
+      }
+      a.name = e.name;
     }
   }
 
@@ -157,6 +240,8 @@ export class TrafficManager {
     this.nextQuietAt = 0;
     this.quietEnd = null;
     this.raceFinish = Infinity;
+    this.raceActive = false;
+    this.raceTime = 0;
   }
 
   setDensityScale(scale: number): void {
@@ -168,20 +253,53 @@ export class TrafficManager {
     this.quietEnd = null;
   }
 
-  startRace(start: number, distance: number): void {
-    this.raceFinish = start + distance;
-    for (const a of this.agents) {
-      if (!a.rival) continue;
-      const i = a.id - this.maxCount;
-      this.activate(a, start - (i === 2 ? 5 : 0), [0, 1, 3][i], 0, start);
-      a.cruiseSpeed = [47, 51, 55][i];
+  /**
+   * Line rivals up on a grid around the player (who starts in lane 2 at `start`) and give each a
+   * racing brain. Front row: lanes 0, 1, 3 level with the player; further rows 9 m apart behind.
+   */
+  startRace(setup: RaceSetup): void {
+    this.raceFinish = setup.start + setup.distance;
+    this.raceActive = true;
+    this.raceTime = 0;
+    this.setRivals(setup.rivals);
+    // The player (lane 2) starts mid-grid: three cars ahead, the rest level or behind.
+    const slots: [number, number][] = setup.grid ?? [[0, -1], [1, -1], [3, -1], [1, 0], [3, 0], [0, 1], [1, 1]];
+    for (let k = 0; k < RIVAL_SLOTS; k++) {
+      const a = this.agents[this.maxCount + k];
+      const e = setup.rivals[k];
+      if (!e) { if (a.active) this.deactivate(a); a.brain = null; continue; }
+      const [lane, row] = slots[k];
+      this.activate(a, setup.start - row * 9, lane, 0, setup.start);
+      const def = getVehicleDef(e.carId);
+      const own = computeStats(def, defaultCustomization(def));
+      a.brain = new RacerBrain(setup.match ? matchStats(own, setup.match) : own, e.personality, e.difficulty, setup.seed * 13 + k * 101);
+      a.launchDelay = a.brain.reactionTime();
+      a.cruiseSpeed = a.brain.topSpeed;
+      a.speed = a.targetSpeed = 0;
+      a.finishTime = 0;
+      a.eliminated = false;
+      a.thinkTimer = k * 0.008;
+      a.slide = 0;
     }
   }
 
+  /** Place in the race (1 = leading). Eliminated rivals do not count. */
   getRacePlace(playerS: number): number {
     let place = 1;
-    for (const a of this.agents) if (a.active && a.rival && (a.finished || a.s > playerS + 0.1)) place++;
+    for (const a of this.agents) if (a.active && a.rival && !a.eliminated && (a.finished || a.s > playerS + 0.1)) place++;
     return place;
+  }
+
+  /** Active, non-eliminated rival racers. */
+  racers(): RoadAgent[] {
+    return this.agents.filter((a) => a.active && a.rival && a.brain && !a.eliminated);
+  }
+
+  /** Knock a rival out (Elimination): it lifts off and pulls over to the right, then leaves. */
+  eliminate(a: RoadAgent): void {
+    a.eliminated = true;
+    a.laneIndex = LANES.length - 1;
+    a.targetD = LANES[a.laneIndex];
   }
 
   /** Remove traffic within `range` metres of road distance s (used after a vehicle reset). */
@@ -287,7 +405,7 @@ export class TrafficManager {
     a.x = p.x + p.rx * a.d;
     a.z = p.z + p.rz * a.d;
     const lateralRate = (a.targetD - a.d) * 0.5 + a.knockVd;
-    a.yaw = p.heading - Math.atan2(lateralRate, Math.max(a.speed, 5)) + a.knockYaw;
+    a.yaw = p.heading - Math.atan2(lateralRate, Math.max(a.speed, 5)) + a.knockYaw + a.slide;
   }
 
   /** Fixed-step simulation. */
@@ -329,10 +447,27 @@ export class TrafficManager {
         gap = pds;
         leaderSpeed = Math.max(0, player.vF);
       }
-      const safe = a.rival ? 8 + a.speed * 0.42 : 19 + a.speed * 0.8;
-      const cruise = a.rival && a.finished ? 18 : a.cruiseSpeed;
+      const brain = a.rival ? a.brain : null;
+      if (brain) {
+        // Racing brain: corner-aware speed at ~30 Hz, mild capped catch-up, launch reaction.
+        a.thinkTimer -= dt;
+        if (a.thinkTimer <= 0) {
+          a.thinkTimer = 1 / 30;
+          let v = brain.targetSpeed(this.road, a.s, a.speed, 1 / 30);
+          if (!a.finished && !a.eliminated) v *= brain.bandFactor(a.s - playerS);
+          a.cruiseSpeed = v;
+          // Drift specialist: nose into the bend.
+          const h0 = this.road.pointAt(a.s, this.pt).heading, h1 = this.road.pointAt(a.s + 12, this.pt).heading;
+          a.slide = brain.slideYaw * Math.sign(h1 - h0);
+        }
+      }
+      const safe = brain ? brain.safeGap(a.speed) : a.rival ? 8 + a.speed * 0.42 : 19 + a.speed * 0.8;
+      let cruise = a.rival && (a.finished || a.eliminated) ? (a.eliminated ? 0 : 18) : a.cruiseSpeed;
+      if (brain && this.raceActive && this.raceTime < a.launchDelay) cruise = 0;
       a.targetSpeed = gap < safe ? Math.min(cruise, leaderSpeed * Math.max(0, (gap - 4) / (safe - 4))) : cruise;
-      const accel = a.targetSpeed > a.speed ? (a.rival ? 11 : 3) : 8;
+      const accel = brain
+        ? (a.targetSpeed > a.speed ? brain.accelAt(a.speed) : brain.stats.brake * (a.eliminated ? 0.25 : 0.72))
+        : a.targetSpeed > a.speed ? (a.rival ? 11 : 3) : 8;
       a.braking = a.targetSpeed < a.speed - 0.5;
       a.speed += clamp(a.targetSpeed - a.speed, -accel * dt, accel * dt);
       a.speed = Math.max(0, a.speed);
@@ -342,7 +477,16 @@ export class TrafficManager {
       const ramp = this.road.rampAhead(a.s, 110, a.targetD);
       const blocked = gap < safe * 0.9 && leaderSpeed < a.cruiseSpeed - 3;
       const firstLane = a.rival ? 0 : FIRST_CIVILIAN_LANE;
-      if ((a.laneTimer <= 0 || ramp || blocked) && Math.abs(a.d - a.targetD) < 0.3 && a.knockSpin === 0) {
+      if (brain && !a.eliminated && Math.abs(a.d - a.targetD) < 0.3 && a.knockSpin === 0) {
+        const playerLane = nearestLane(player.roadD);
+        const pick = brain.chooseLane(dt, a.laneIndex, LANES.length, blocked, a.s - playerS, playerLane, (li) => {
+          if (li < 0 || li >= LANES.length) return false;
+          if (ramp && LANES[li] >= ramp.dMin - 1.2 && LANES[li] <= ramp.dMax + 1.2) return false;
+          if (Math.abs(player.roadD - LANES[li]) < 2.6 && Math.abs(pds) < 7) return false; // never swipe the player
+          return this.laneFree(LANES[li], a.s, 14, a);
+        });
+        if (pick >= 0) { a.laneIndex = pick; a.targetD = LANES[pick]; }
+      } else if (!brain && (a.laneTimer <= 0 || ramp || blocked) && Math.abs(a.d - a.targetD) < 0.3 && a.knockSpin === 0) {
         a.laneTimer = this.rng.range(5, 14);
         let option = -1;
         for (let dl = -1; dl <= 1; dl += 2) {
@@ -360,7 +504,8 @@ export class TrafficManager {
           a.targetD = LANES[option];
         }
       }
-      a.d += clamp(a.targetD - a.d, -1.6 * dt, 1.6 * dt);
+      const lateral = brain ? 2.6 : 1.6;
+      a.d += clamp(a.targetD - a.d, -lateral * dt, lateral * dt);
 
       // Knock recovery after a hit
       if (a.knockSpin !== 0 || a.knockVd !== 0 || a.knockYaw !== 0) {
@@ -384,7 +529,11 @@ export class TrafficManager {
         }
       }
       a.s += a.speed * dt;
-      if (a.rival && a.s >= this.raceFinish) a.finished = true;
+      if (a.rival && !a.finished && a.s >= this.raceFinish) {
+        a.finished = true;
+        a.finishTime = this.raceTime;
+      }
+      if (a.eliminated && a.speed < 0.5 && playerS - a.s > 60) { this.deactivate(a); continue; }
 
       // Vertical: follow road, fall off ramp lips with gravity.
       const gy = this.road.surfaceHeight(a.s, a.d);
@@ -412,6 +561,7 @@ export class TrafficManager {
       // Despawn
       if (!a.rival && (rel < -170 || rel > 900)) this.deactivate(a);
     }
+    if (this.raceActive) this.raceTime += dt;
     return nearMiss;
   }
 

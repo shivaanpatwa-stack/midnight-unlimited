@@ -96,6 +96,43 @@ export function headlightTexture(style: string): THREE.CanvasTexture {
         g.lineWidth = 2;
         for (let x = 40; x < 230; x += 24) { g.beginPath(); g.moveTo(x, 18); g.lineTo(x, 110); g.stroke(); }
         break;
+      case 'quad':
+        // Two lamps side by side in a chrome bezel; on the tall decal they read as a stacked pair.
+        g.fillStyle = CHROME;
+        roundRect(g, 2, 4, 252, 120, 18);
+        g.fill();
+        g.fillStyle = HOUSING;
+        roundRect(g, 10, 12, 236, 104, 14);
+        g.fill();
+        for (const x of [70, 186]) { glow(x, 64, 46); g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.beginPath(); g.arc(x, 64, 40, 0, Math.PI * 2); g.stroke(); }
+        break;
+      case 'strip':
+        // A thin continuous light blade with a brighter outer end.
+        g.fillStyle = HOUSING;
+        roundRect(g, 0, 30, 256, 68, 30);
+        g.fill();
+        {
+          const grad = g.createLinearGradient(0, 0, 256, 0);
+          grad.addColorStop(0, '#cfd6ea');
+          grad.addColorStop(0.7, '#ffffff');
+          grad.addColorStop(1, '#ffffff');
+          g.fillStyle = grad;
+          roundRect(g, 4, 50, 248, 28, 14);
+          g.fill();
+        }
+        for (let x = 24; x < 250; x += 22) { g.fillStyle = '#9aa2b8'; g.fillRect(x, 50, 2, 28); }
+        break;
+      case 'split': {
+        // Blade on top, two small projectors below.
+        g.fillStyle = HOUSING;
+        roundRect(g, 2, 8, 252, 112, 16);
+        g.fill();
+        g.fillStyle = '#ffffff';
+        roundRect(g, 10, 14, 236, 18, 9);
+        g.fill();
+        for (const x of [110, 190]) { g.fillStyle = '#1b1d24'; roundRect(g, x - 30, 46, 60, 60, 14); g.fill(); glow(x, 76, 24); }
+        break;
+      }
       case 'bar':
       default: {
         g.fillStyle = HOUSING;
@@ -152,6 +189,46 @@ export function taillightTexture(style: string): THREE.CanvasTexture {
         g.fillRect(150, 54, 70, 26);
         g.fillStyle = '#d8d8dc'; // reverse lamp
         g.fillRect(24, 52, 60, 10);
+        break;
+      case 'full':
+        // Full-width light bar: a continuous red line with fine vertical ribs.
+        g.fillStyle = smoke;
+        roundRect(g, 0, 28, 256, 72, 14);
+        g.fill();
+        g.fillStyle = dim;
+        g.fillRect(0, 44, 256, 40);
+        g.fillStyle = red;
+        g.fillRect(0, 54, 256, 20);
+        g.fillStyle = '#ff7a66';
+        for (let x = 6; x < 256; x += 14) g.fillRect(x, 56, 3, 16);
+        break;
+      case 'quad':
+        // Two square lamps per side.
+        g.fillStyle = smoke;
+        roundRect(g, 2, 14, 252, 100, 10);
+        g.fill();
+        for (const x of [64, 190]) {
+          g.fillStyle = dim;
+          roundRect(g, x - 52, 24, 104, 80, 10);
+          g.fill();
+          g.strokeStyle = red;
+          g.lineWidth = 12;
+          g.strokeRect(x - 38, 38, 76, 52);
+          g.fillStyle = red;
+          g.fillRect(x - 20, 56, 40, 16);
+        }
+        break;
+      case 'vertical':
+        // Tall corner lamp: stacked horizontal light bars.
+        g.fillStyle = smoke;
+        roundRect(g, 4, 2, 248, 124, 18);
+        g.fill();
+        g.fillStyle = dim;
+        g.fillRect(24, 10, 208, 108);
+        g.fillStyle = red;
+        for (let y = 16; y < 116; y += 20) g.fillRect(30, y, 196, 9);
+        g.fillStyle = '#d8d8dc';
+        g.fillRect(30, 104, 196, 8); // reverse lamp
         break;
       case 'bar':
       default:

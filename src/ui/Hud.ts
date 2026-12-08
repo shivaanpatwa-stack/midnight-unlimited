@@ -30,6 +30,7 @@ export class Hud {
         <div class="objective-detail"><span data-read="objective-label"></span><strong data-read="objective-time"></strong></div>
         <div class="objective-track"><i data-read="progress"></i></div>
         <div class="objective-readout"><span data-read="objective-progress"></span><b data-read="position"></b></div>
+        <div class="objective-lines" data-read="objective-lines"></div>
       </div>
       <div class="countdown" role="status" aria-live="polite" hidden><div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div><span data-read="countdown"></span></div>
       <div class="hud-combos"><div class="hud-drift" hidden><span class="micro">Drift chain</span><div><strong data-read="drift"></strong><b data-read="multiplier"></b></div></div><div class="hud-popups"></div></div>
@@ -55,6 +56,7 @@ export class Hud {
     engine.events.on('nearMiss', (e) => this.popup('Near miss', e.bonus, e.combo));
     engine.events.on('jump:land', (e) => { if (e.bonus) this.popup(`${e.airtime.toFixed(2)} s airtime`, e.bonus); });
     engine.events.on('drift:end', (e) => this.popup(e.banked ? 'Drift banked' : 'Drift lost', e.banked ? e.score : 0, e.multiplier));
+    engine.events.on('mode:popup', (e) => this.popup(e.text, 0, 1, e.value, e.kind));
     engine.events.on('collision', ({ impact }) => {
       if (impact < 9 || engine.getSettings().reducedMotion || this.motion.matches) return;
       this.root.animate([{ boxShadow: 'inset 0 0 78px #b92e494d' }, { boxShadow: 'inset 0 0 78px transparent' }], { duration: 290 });
@@ -75,15 +77,16 @@ export class Hud {
     return true;
   }
 
-  private popup(name: string, points: number, multiplier = 1): void {
+  private popup(name: string, points: number, multiplier = 1, value = '', kind: 'good' | 'bad' | 'info' = 'good'): void {
     const stack = this.root.querySelector('.hud-popups')!;
     const node = document.createElement('div');
+    node.dataset.kind = kind;
     const label = document.createElement('span');
     label.textContent = multiplier > 1 ? `${name} ×${multiplier}` : name;
     node.append(label);
-    if (points) {
+    if (points || value) {
       const reward = document.createElement('strong');
-      reward.textContent = `+${points.toLocaleString()}`;
+      reward.textContent = value || `+${points.toLocaleString()}`;
       node.append(reward);
     }
     stack.append(node);
@@ -106,10 +109,11 @@ export class Hud {
     const zen = r.mode === 'zen';
     this.root.classList.toggle('zen-hud', zen);
     this.root.classList.toggle('boosting', t.nitroActive);
+    this.root.classList.toggle('no-speedfx', !settings.speedEffects);
     const mph = settings.units === 'mph';
     this.write('speed', String(Math.round(t.speedKmh * (mph ? 0.621371 : 1))));
     this.write('unit', mph ? 'MPH' : 'KM/H');
-    this.write('gear', t.gear === -1 ? 'R' : t.speedMs < 0.5 ? 'N' : String(t.gear));
+    this.write('gear', t.gear === -1 ? 'R' : t.speedMs < 0.5 && !t.manualGearbox ? 'N' : `${t.manualGearbox ? 'M' : ''}${t.gear}`);
     this.write('mode', RUN_MODES[r.mode].name);
     this.write('route', t.inTunnel ? `${t.biomeName} · Tunnel` : t.biomeName);
     this.write('conditions', t.raining ? 'Rain · wet road' : 'Clear');
@@ -132,12 +136,23 @@ export class Hud {
       this.root.dataset.rpm = String(lit);
       for (let i = 0; i < this.rpm.length; i++) this.rpm[i].classList.toggle('lit', i < lit);
     }
-    this.write('redline', t.rpm > 0.88 ? 'Shift' : '');
+    this.write('redline', t.manualGearbox ? (t.shiftLight > 1.0 ? 'Limiter' : t.shiftLight > 0.86 ? 'Shift up' : '') : '');
+    this.root.classList.toggle('shift-now', t.manualGearbox && t.shiftLight > 0.86);
     const amount = Math.round(t.nitro * 100);
     if (this.write('nitro-percent', `${amount}%`)) this.nodes.nitro.style.transform = `scaleX(${amount / 100})`;
-    const showObjective = r.goal > 0 && r.remaining !== null;
+    const obj = r.objective;
+    const showObjective = obj !== null || (r.goal > 0 && r.remaining !== null);
     this.objective.hidden = !showObjective;
-    if (showObjective) {
+    if (obj) {
+      // v1.2 modes describe their own objective.
+      this.write('objective-label', obj.label);
+      this.write('objective-progress', obj.progress);
+      this.write('position', obj.position);
+      this.write('objective-time', obj.time);
+      this.write('objective-lines', obj.lines ? obj.lines.join('\n') : '');
+      this.nodes.progress.style.transform = `scaleX(${Math.min(1, Math.max(0, obj.fill))})`;
+    } else if (showObjective) {
+      this.write('objective-lines', '');
       const label = r.mode === 'drift' ? 'Bank drift points' : r.mode === 'stunt' ? 'Land jumps' : r.mode === 'sprint' ? 'Reach the finish' : 'Beat the clock';
       const progress = r.mode === 'drift' ? `${Math.floor(r.progress).toLocaleString()} / ${r.goal.toLocaleString()} pts`
         : r.mode === 'stunt' ? `${r.progress.toFixed(1)} / ${r.goal} s airtime` : `${(r.progress / 1000).toFixed(2)} / ${r.goal / 1000} km`;

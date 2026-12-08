@@ -317,7 +317,10 @@ export function bodyShell(s: BodySampler, detail = 1): THREE.BufferGeometry {
 
 export function greenhouse(s: BodySampler, detail = 1): THREE.BufferGeometry {
   const b = s.b;
-  const n = Math.round(44 * detail);
+  const roof = b.style?.roof ?? 'hard';
+  // Open cars keep only the windscreen: from its base up to the top of the screen frame.
+  const zBack = roof === 'open' ? b.roofFrontZ : b.rearGlassZ;
+  const n = Math.round((roof === 'open' ? 16 : 44) * detail);
   const pos: number[] = [];
   const zs: number[] = [];
   const HG = 9; // points per half ring incl. top centre
@@ -325,7 +328,7 @@ export function greenhouse(s: BodySampler, detail = 1): THREE.BufferGeometry {
     const t = i / n;
     // Denser near the ends where the glass curves the most.
     const u = 0.5 - 0.5 * Math.cos(t * Math.PI);
-    zs.push(b.rearGlassZ + (b.windshieldZ - b.rearGlassZ) * u);
+    zs.push(zBack + (b.windshieldZ - zBack) * u);
   }
   const tumble = s.st.tumblehome;
   for (const z of zs) {
@@ -364,6 +367,8 @@ export function greenhouse(s: BodySampler, detail = 1): THREE.BufferGeometry {
       const seg = j < HG - 1 ? j : ringN - 2 - j; // 0 = seal .. 7 = top centre
       let mat = 0;
       if (seg === 0) mat = 3;
+      else if (roof === 'canopy') mat = seg >= 6 && zc < roofF && zc > roofR ? 3 : 0; // all glass, thin dark spine
+      else if (roof === 'open') mat = seg <= 2 ? 3 : 0; // windscreen with a dark frame at the base
       else if (seg <= 3) {
         if (Math.abs(zc - sm.bPillar) < 0.045) mat = 3;
         else if (zc < sideEnd) mat = 1;

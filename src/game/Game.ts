@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { EventBus, type GameStateId } from '../core/EventBus';
 import { Renderer } from '../core/Renderer';
-import { GRAPHICS_PRESETS, TRAFFIC_DENSITIES, type GraphicsPreset, type QualityLevel, type UserSettings } from '../core/Settings';
+import { ASSIST_TUNING, GRAPHICS_PRESETS, TRAFFIC_DENSITIES, type GraphicsPreset, type QualityLevel, type UserSettings } from '../core/Settings';
 import { Rng, clamp, damp, lerp } from '../core/rng';
 import { InputManager, BINDINGS_VERSION, type DriveInput } from '../input/InputManager';
 import { Storage, type SaveData } from '../persistence/Storage';
@@ -31,6 +31,9 @@ import { ChunkManager } from '../world/ChunkManager';
 import { createWorldMaterials, type WorldMaterials } from '../world/Materials';
 import { Sky } from '../world/Sky';
 import { FinishGate } from '../world/FinishGate';
+import { Obstacles } from '../world/Obstacles';
+import { createMode, sprintField, type ModeContext, type ModeController } from './Modes';
+import type { AiDifficulty } from '../core/Settings';
 import { PhysicsWorld, type ContactResult } from '../physics/PhysicsWorld';
 import { VehiclePhysics, type PhysicsEvents } from '../physics/VehiclePhysics';
 import { HANDLING_PRESETS } from '../physics/Handling';
@@ -44,7 +47,11 @@ const STEP = 1 / 120;
 const MAX_STEPS = 12;
 const REBASE = 800;
 
-const ENGINE_CHARACTER: Record<string, number> = { tuner: 1.15, drift: 1.3, supercar: 1.05, muscle: 0.78, traffic: 1 };
+/** Test-hook autopilot drives at racing pace in these modes. */
+const RACE_MODES = new Set<RunMode>(['sprint', 'circuit', 'elimination', 'rival', 'championship', 'drag']);
+
+/** Car models kept in memory at once (the driven car is always kept on top of this). */
+const MAX_CACHED_VISUALS = 4;
 
 export class Game implements MidnightEngine {
   readonly events = new EventBus();
@@ -68,6 +75,16 @@ export class Game implements MidnightEngine {
   private result: RunResult | null = null;
   private bankedDrift = 0;
   private airtime = 0;
+  // v1.2 modes
+  private ctl: ModeController | null = null;
+  private ctx!: ModeContext;
+  private obstacles!: Obstacles;
+  private sessionDifficulty: AiDifficulty = 'normal';
+  private nearMissCount = 0;
+  private crashCount = 0;
+  private nitroTime = 0;
+  private lastImpact = 0;
+  private holdThrottle = 0;
   private runCredits = 0;
   private runXp = 0;
   private accountEnabled = true;
@@ -122,6 +139,8 @@ export class Game implements MidnightEngine {
   private biome: BiomeId = 'highway';
   private inTunnel = false;
   private tunnelBlend = 0;
+  private eyeAdapt = 0;
+  private nitroBlur = 0;
   private hudVisible = true;
   private frameListeners = new Set<(dt: number) => void>();
   private saveTimer = 0;
@@ -162,6 +181,7 @@ export class Game implements MidnightEngine {
     });
     this.events.on('nearMiss', () => {
       if (this.accountEnabled) this.storage.data.career.nearMisses++;
+      this.nearMissCount++;
     });
     this.applyPresentation(settings);
 
@@ -193,6 +213,9 @@ export class Game implements MidnightEngine {
     this.scene.add(this.sky.group, this.sky.water, this.finishGate.group);
     this.physicsWorld = new PhysicsWorld();
     this.road = new Road(1);
+    this.obstacles = new Obstacles(this.road);
+    this.scene.add(this.obstacles.group);
+    this.ctx = this.createModeContext();
     this.buildWorldSystems();
 
     this.vehicleId = getVehicleDef(this.storage.data.selectedVehicle).id;
@@ -210,6 +233,35 @@ export class Game implements MidnightEngine {
   }
 
   // ======================================================== setup helpers
+
+  /** The narrow interface v1.2 mode controllers use (getters: no per-step allocation). */
+  private createModeContext(): ModeContext {
+    const g = this;
+    return {
+      get player() { return g.player; },
+      get road() { return g.road; },
+      get traffic() { return g.traffic; },
+      get obstacles() { return g.obstacles; },
+      get run() { return g.run; },
+      get startS() { return g.startS; },
+      get difficulty() { return g.sessionDifficulty; },
+      get career() { return g.storage.data.career; },
+      get vehicleId() { return g.vehicleId; },
+      get seed() { return g.seed; },
+      get bankedDrift() { return g.bankedDrift; },
+      get airtime() { return g.airtime; },
+      get nearMisses() { return g.nearMissCount; },
+      get crashes() { return g.crashCount; },
+      get nitroUsed() { return g.nitroTime; },
+      get topSpeed() { return g.scoring.state.topSpeed; },
+      get impact() { return g.lastImpact; },
+      get hold() { return g.holdThrottle; },
+      set hold(v: number) { g.holdThrottle = v; },
+      end: (success: boolean) => g.endRun(success, true),
+      popup: (text: string, value: string, kind: 'good' | 'bad' | 'info') => g.events.emit('mode:popup', { text, value, kind }),
+      sound: (kind: 'good' | 'bad' | 'tick') => g.audio.blip(kind === 'tick' ? 660 : kind === 'good' ? 1180 : 240),
+    };
+  }
 
   /** (Re)build systems whose size depends on the graphics preset. */
   private buildWorldSystems(): void {
@@ -261,16 +313,45 @@ export class Game implements MidnightEngine {
     },
     onDriftStart: () => {},
     onDriftEnd: () => {},
+    onShift: (gear, up, quality) => {
+      if (this._state !== 'playing') return;
+      this.audio.shift(up, quality);
+      this.events.emit('gear:shift', { gear, up, quality });
+    },
   };
 
+  /** Push driving settings (sensitivity, assists, difficulty) into the player car and input. */
+  private applyDriving(settings: UserSettings): void {
+    this.input.steerSensitivity = settings.steeringSensitivity;
+    const p = this.player;
+    if (!p) return;
+    p.handlingPreset = HANDLING_PRESETS[settings.handling] ?? HANDLING_PRESETS.balanced;
+    p.sensitivity = settings.steeringSensitivity;
+    p.assists = { ...settings.assists };
+    p.tuning = ASSIST_TUNING[settings.difficulty] ?? ASSIST_TUNING.arcade;
+  }
+
+  /**
+   * Player-grade car models, built on demand. Only the few most recently used are kept
+   * (plus the car being driven) so browsing all 24 cars never holds them all in memory.
+   */
   private getVisual(id: string): VehicleVisual {
     let v = this.visuals.get(id);
-    if (!v) {
-      const def = getVehicleDef(id);
-      v = new VehicleVisual(def.body, true);
-      v.applyCustomization(this.getCustomization(id));
+    if (v) {
+      this.visuals.delete(id); // move to the most-recent end
       this.visuals.set(id, v);
-      void attachModelIfAvailable(def, v);
+      return v;
+    }
+    const def = getVehicleDef(id);
+    v = new VehicleVisual(def.body, true);
+    v.applyCustomization(this.getCustomization(id));
+    this.visuals.set(id, v);
+    void attachModelIfAvailable(def, v);
+    for (const [key, old] of this.visuals) {
+      if (this.visuals.size <= MAX_CACHED_VISUALS) break;
+      if (old === this.visual || key === id) continue;
+      this.visuals.delete(key);
+      old.dispose();
     }
     return v;
   }
@@ -289,7 +370,7 @@ export class Game implements MidnightEngine {
       this.road,
       this.physicsEvents,
     );
-    this.player.handlingPreset = HANDLING_PRESETS[this.storage.data.settings.handling] ?? HANDLING_PRESETS.balanced;
+    this.applyDriving(this.storage.data.settings);
     this.physicsWorld.setPlayerBox(def.body.width / 2, 0.7, def.body.length / 2);
     if (old) {
       // Swap cars in place, keeping speed.
@@ -297,7 +378,7 @@ export class Game implements MidnightEngine {
     } else this.player.placeOnRoad(30, LANES[2], 0);
     this.prevPos.copy(this.player.pos);
     this.prevYaw = this.player.yaw;
-    this.audio.setCharacter(ENGINE_CHARACTER[def.archetype] ?? 1);
+    this.audio.setProfile(def.sound, def.stats.gears, def.stats.topSpeed);
     this.rig.snap();
   }
 
@@ -332,21 +413,33 @@ export class Game implements MidnightEngine {
     this.result = null;
     this.accountEnabled = mode !== 'zen';
     this.bankedDrift = this.airtime = this.runCredits = this.runXp = 0;
+    this.nearMissCount = this.crashCount = this.nitroTime = this.lastImpact = this.holdThrottle = 0;
     this.saveTimer = 0;
-    const fixedSeeds = { drift: 1491, time: 220, sprint: 319, stunt: 770 };
-    this.seed = opts.seed ?? fixedSeeds[mode as keyof typeof fixedSeeds] ?? (Date.now() >>> 0);
-    this.sessionOpts = { ...opts, mode, seed: this.seed, challengeId: challenge?.id };
     if (opts.vehicleId && this.storage.data.career.owned.includes(opts.vehicleId)) {
       this.vehicleId = opts.vehicleId;
       this.storage.data.selectedVehicle = opts.vehicleId;
     }
+    // v1.2 modes are controllers that choose their own road, rivals and rules.
+    this.sessionDifficulty = opts.difficulty ?? this.storage.data.settings.aiDifficulty;
+    this.ctl = createMode(mode, { difficulty: this.sessionDifficulty, track: opts.track, rivalId: opts.rivalId, arcade: opts.arcade }, this.storage.data.career, this.vehicleId);
+    const route = this.ctl?.route() ?? null;
+    const fixedSeeds = { drift: 1491, time: 220, sprint: 319, stunt: 770 };
+    this.seed = route?.seed ?? opts.seed ?? fixedSeeds[mode as keyof typeof fixedSeeds] ?? (Date.now() >>> 0);
+    this.sessionOpts = { ...opts, mode, seed: opts.seed, challengeId: challenge?.id };
+    if (route) {
+      this.run.countdown = route.countdown;
+      this.run.remaining = route.limit;
+      this.run.goal = 0;
+    }
     const routes: Partial<Record<RunMode, BiomeId>> = { drift: 'mountain', time: 'city', sprint: 'expressway', stunt: 'industrial', zen: 'coastal' };
-    const biome = routes[mode] ?? opts.biome;
-    const layout = mode === 'stunt' ? 'stunt' : mode === 'sprint' || mode === 'time' || mode === 'zen' ? 'closed' : 'open';
+    const biome = route?.biome ?? routes[mode] ?? opts.biome;
+    const layout = route?.layout ?? (mode === 'stunt' ? 'stunt' : mode === 'sprint' || mode === 'time' || mode === 'zen' ? 'closed' : 'open');
     this.beginWorld(biome, layout);
+    this.obstacles.setRoad(this.road);
     this.applyTrafficDensity();
-    if (mode === 'sprint') this.traffic.startRace(this.startS, this.run.goal);
-    this.forcedRain = opts.rain ?? (mode === 'time' || mode === 'sprint' ? false : null);
+    if (mode === 'sprint') this.traffic.startRace({ start: this.startS, distance: this.run.goal, rivals: sprintField(this.sessionDifficulty, this.vehicleId), seed: this.seed, match: this.player.stats });
+    if (this.ctl) this.ctl.setup(this.ctx);
+    this.forcedRain = route ? route.rain : opts.rain ?? (mode === 'time' || mode === 'sprint' ? false : null);
     if (this.forcedRain) {
       this.setRaining(true);
       this.wetness = 0.82;
@@ -411,7 +504,16 @@ export class Game implements MidnightEngine {
     this.setState('menu');
   }
 
-  getRun() { return this.run; }
+  resetChampionship(): void {
+    this.storage.data.career.championship = null;
+    this.storage.save();
+    this.events.emit('career:change', {});
+  }
+
+  getRun() {
+    if (this.ctl && this._state !== 'menu') this.run.objective = this.ctl.objective(this.ctx);
+    return this.run;
+  }
   getResult() { return this.result; }
 
   finishRun(): void {
@@ -440,11 +542,28 @@ export class Game implements MidnightEngine {
       }
       this.grant(credits, 300);
     }
+    let extra: Partial<RunResult> = {};
+    if (this.ctl) {
+      const f = this.ctl.finish(this.ctx, success);
+      let recordText: string | undefined;
+      if (f.record && this.accountEnabled) {
+        const prev = career.records[f.record.key];
+        const better = prev === undefined || (f.record.lower ? f.record.value < prev : f.record.value > prev);
+        if (better) career.records[f.record.key] = f.record.value;
+        recordText = better ? `New personal record — ${f.record.text}` : `Personal record stands`;
+      }
+      if (this.accountEnabled) {
+        this.grant(f.credits, f.xp);
+        if (f.win && (this.run.mode === 'circuit' || this.run.mode === 'elimination' || this.run.mode === 'drag' || this.run.mode === 'rival' || this.run.mode === 'championship')) career.wins++;
+      }
+      success = !!f.win || success;
+      extra = { title: f.title, details: f.details, table: f.table, record: recordText, nextRound: f.nextRound };
+    }
     const score = this.scoring.state;
     this.result = {
-      ...this.run, success: success || (this.run.remaining === null && completed),
+      ...this.run, success: success || (this.run.remaining === null && completed && !this.ctl),
       distance: score.distance, score: score.total, topSpeedKmh: score.topSpeed * 3.6,
-      credits: this.runCredits, xp: this.runXp,
+      credits: this.runCredits, xp: this.runXp, ...extra,
     };
     this.storage.save();
     this.setState('results');
@@ -620,6 +739,13 @@ export class Game implements MidnightEngine {
   }
 
   private applyTrafficDensity(): void {
+    if (this.ctl) {
+      // Modes with live traffic scale it by the player's density setting (Off stays off).
+      const preference = TRAFFIC_DENSITIES[this.storage.data.settings.trafficDensity]?.scale ?? TRAFFIC_DENSITIES.medium.scale;
+      const route = this.ctl.route();
+      this.traffic.setDensityScale(route.traffic > 0 ? route.traffic * Math.max(preference, preference > 0 ? 0.6 : 0) : 0);
+      return;
+    }
     if (this.run.mode !== 'endless' && this.run.mode !== 'custom') {
       this.traffic.setDensityScale(0);
       return;
@@ -637,9 +763,11 @@ export class Game implements MidnightEngine {
     this.rig.shakeAmount = settings.reducedMotion ? 0 : settings.cameraShake;
     this.rig.reducedMotion = settings.reducedMotion;
     this.rig.distanceScale = settings.cameraDistance;
-    if (this.player) this.player.handlingPreset = HANDLING_PRESETS[settings.handling] ?? HANDLING_PRESETS.balanced;
+    this.rig.speedEffects = settings.speedEffects;
+    this.applyDriving(settings);
     this.audio.setVolume(settings.masterVolume);
     this.audio.setMix(settings.engineVolume, settings.effectsVolume);
+    this.audio.setAmbience(settings.ambienceVolume, settings.musicVolume);
     document.documentElement.classList.toggle('reduce-motion', settings.reducedMotion);
   }
 
@@ -729,6 +857,8 @@ export class Game implements MidnightEngine {
       fps: this.fps,
       roadS: p.roadS,
       topSpeedKmh: st.topSpeed * 3.6,
+      manualGearbox: !p.assists.autoTransmission,
+      shiftLight: p.shiftLight,
     };
   }
 
@@ -798,6 +928,8 @@ export class Game implements MidnightEngine {
       if (inp.wasPressed('camera')) this.rig.cycle();
       if (inp.wasPressed('reset') && this.run.countdown <= 0) this.resetVehicle();
       if (inp.wasPressed('jump') && this.run.countdown <= 0 && this.player.jump()) this.audio.whoosh();
+      if (inp.wasPressed('shiftUp')) this.player.requestShift(1);
+      if (inp.wasPressed('shiftDown')) this.player.requestShift(-1);
       this.rig.lookBack = inp.isDown('lookBack');
     } else this.rig.lookBack = false;
   }
@@ -829,7 +961,7 @@ export class Game implements MidnightEngine {
     let he = p.yaw - pt.heading;
     he = Math.atan2(Math.sin(he), Math.cos(he));
     out.steer = clamp(-(p.roadD - this.autoTargetD) * 0.14 + he * 2.2 - p.yawRate * 0.15, -1, 1);
-    const cruise = this.run.mode === 'sprint' ? 65 : 48;
+    const cruise = RACE_MODES.has(this.run.mode) ? 65 : 48;
     out.throttle = p.speed < cruise ? 1 : 0.2;
     out.brake = 0;
     out.handbrake = this.autoHandbrake;
@@ -848,10 +980,16 @@ export class Game implements MidnightEngine {
         this.audio.blip(next ? 440 : 880);
         this.events.emit('countdown:tick', { second: next });
       }
+      if (this.ctl?.preStart) this.ctl.preStart(this.ctx, dt, this.input.isDown('accelerate'));
       return;
     }
     const playing = this.accountEnabled;
     const inp = this.autopilot ? this.autoDrive(this.driveInput) : this.input.getDriveInput(this.driveInput);
+    if (this.holdThrottle > 0) {
+      this.holdThrottle = Math.max(0, this.holdThrottle - dt);
+      inp.throttle = 0;
+    }
+    const prevS = p.roadS;
     this.prevPos.copy(p.pos);
     this.prevYaw = p.yaw;
     const wasNitro = p.nitroActive;
@@ -888,6 +1026,8 @@ export class Game implements MidnightEngine {
           this.events.emit('collision', { kind: 'traffic', impact: hit.impact });
           this.scoring.crash(hit.impact);
         }
+        if (hit.impact > 4) this.crashCount++;
+        this.lastImpact = Math.max(this.lastImpact, hit.impact);
         if (p.drifting && hit.impact > 5) p.drifting = false;
       }
     }
@@ -903,9 +1043,22 @@ export class Game implements MidnightEngine {
     this.road.pointAt(p.roadS, this.pt);
     let he = p.yaw - this.pt.heading;
     he = Math.atan2(Math.sin(he), Math.cos(he));
-    const stuck = p.speed < 2.5 && (Math.abs(he) > 1.4 || (this.input.isDown('accelerate') && playing));
+    // Automatic recovery assist: reset sooner (per difficulty). Without it, only R resets.
+    const settings = this.storage.data.settings;
+    const stuck = settings.assists.recovery && p.speed < 2.5 && (Math.abs(he) > 1.4 || (this.input.isDown('accelerate') && playing));
     this.stuckTimer = stuck ? this.stuckTimer + dt : 0;
-    if (this.stuckTimer > (Math.abs(he) > 1.4 ? 2.5 : 4)) this.resetVehicle();
+    const delay = ASSIST_TUNING[settings.difficulty]?.stuckDelay ?? 2;
+    if (this.stuckTimer > (Math.abs(he) > 1.4 ? delay : delay + 1.5)) this.resetVehicle();
+    if (p.nitroActive) this.nitroTime += dt;
+    if (this.ctl) {
+      // v1.2 modes: obstacles, then the mode's own rules.
+      const ob = this.obstacles.step(p, prevS, dt);
+      this.run.elapsed += dt;
+      if (this.run.remaining !== null) this.run.remaining = Math.max(0, this.run.remaining - dt);
+      if (this._state === 'playing') this.ctl.step(this.ctx, dt, ob.events, ob.count);
+      this.lastImpact = 0;
+      this.run.progress = Math.max(this.run.progress, p.roadS - this.startS);
+    } else {
     this.run.elapsed += dt;
     if (this.run.remaining !== null) {
       this.run.remaining = this.run.remaining <= dt + 1e-7 ? 0 : this.run.remaining - dt;
@@ -922,6 +1075,7 @@ export class Game implements MidnightEngine {
         this.endRun(success, true);
       }
     } else this.run.progress = Math.max(this.run.progress, p.roadS - this.startS);
+    }
     if (!playing) this.scoring.state.topSpeed = Math.max(this.scoring.state.topSpeed, p.speed);
 
     this.road.prune(p.roadS - 2 * CHUNK_LENGTH - 400);
@@ -968,7 +1122,9 @@ export class Game implements MidnightEngine {
     this.rebase();
     this.chunks.update(p.roadS);
     const isRace = this.run.mode === 'time' || this.run.mode === 'sprint';
-    this.finishGate.update(this.road, p.roadS, isRace ? this.startS + this.run.goal : null, o);
+    const finishS = this.ctl ? this.ctl.finishLine(this.ctx) : isRace ? this.startS + this.run.goal : null;
+    this.finishGate.update(this.road, p.roadS, finishS, o);
+    this.obstacles.render(o, p.roadS);
     this.mats.setWetness(this.wetness);
     this.mats.setTime(this.time);
 
@@ -1012,7 +1168,9 @@ export class Game implements MidnightEngine {
     this.fog.density = b.fogDensity * (1 + this.rainIntensity * 0.6) * (1 - this.tunnelBlend * 0.4);
     this.hemi.intensity = 0.58 * b.ambient * (1 - this.tunnelBlend * 0.5);
     this.sky.setTargets(lerp(db.skyline, da.skyline, b.weight), lerp(db.mountains, da.mountains, b.weight));
-    this.renderer.renderer.toneMappingExposure = 1.05 + this.tunnelBlend * 0.1;
+    // Eye adaptation: briefly brighter leaving a tunnel, briefly darker entering one.
+    this.eyeAdapt += (this.tunnelBlend - this.eyeAdapt) * damp(0.9, Math.max(dtReal, 0.001));
+    this.renderer.renderer.toneMappingExposure = 1.05 + this.tunnelBlend * 0.1 + clamp(this.eyeAdapt - this.tunnelBlend, -0.3, 0.6) * 0.45;
 
     // Moon light + shadow frustum follow the car.
     const cr = v.root.position;
@@ -1075,7 +1233,11 @@ export class Game implements MidnightEngine {
     }
     this.scene.environmentIntensity = this.storage.data.settings.reflections ? 0.76 : 0;
     this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.rainIntensity);
-    this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, this.rig.reducedMotion || this._state === 'photo');
+    const st = this.storage.data.settings;
+    const calm = this.rig.reducedMotion || this._state === 'photo';
+    this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, calm, st.speedEffects);
+    this.nitroBlur += ((p.nitroActive ? 1 : 0) - this.nitroBlur) * damp(3, Math.max(dtReal, 0.001));
+    this.renderer.setMotionBlur(st.motionBlur && !calm && this._state === 'playing' ? clamp((p.speed - 28) / 50, 0, 1) ** 1.5 * 0.032 + this.nitroBlur * 0.014 : 0);
     this.renderer.setBloomStrength(0.28 + (p.nitroActive ? 0.05 : 0) + this.tunnelBlend * 0.03);
 
     // ---- audio ----

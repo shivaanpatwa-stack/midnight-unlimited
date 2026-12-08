@@ -1,4 +1,4 @@
-import type { RunMode } from './Run';
+import type { ChampionshipState } from './Modes';
 import type { PerformanceUpgrades } from '../vehicles/Customization';
 
 export interface CareerData {
@@ -13,7 +13,14 @@ export interface CareerData {
   nearMisses: number;
   earned: number;
   challenges: string[];
-  records: Partial<Record<RunMode, number>>;
+  /** Personal records by mode (v1.2 also by track / day, e.g. 'circuit:1', 'arcade:20261208'). */
+  records: Record<string, number>;
+  /** v1.2: rivals beaten on the Rival Battles ladder. */
+  rivals: string[];
+  /** v1.2: championship in progress (null = none). */
+  championship: ChampionshipState | null;
+  /** v1.2: championships won. */
+  titles: number;
 }
 
 export const STARTER_IDS = ['kaze-gt'];
@@ -27,7 +34,7 @@ export const levelThreshold = (level: number) => 350 * (level - 1) ** 2;
 export function newCareer(): CareerData {
   return {
     credits: 2200, xp: 0, owned: [...STARTER_IDS], runs: 0, wins: 0, driftPoints: 0,
-    jumps: 0, airtime: 0, nearMisses: 0, earned: 0, challenges: [], records: {},
+    jumps: 0, airtime: 0, nearMisses: 0, earned: 0, challenges: [], records: {}, rivals: [], championship: null, titles: 0,
   };
 }
 
@@ -36,7 +43,7 @@ export const CHALLENGES = [
   { id: 'sideways', name: 'Sideways Society', mode: 'drift', reward: 900, detail: 'Bank 2,500 drift points in a single session.' },
   { id: 'headliner', name: 'Headliner', mode: 'sprint', reward: 1200, detail: 'Beat all three rivals to the finish.' },
   { id: 'air-mail', name: 'Air Mail', mode: 'stunt', reward: 950, detail: 'Land a total of five seconds of airtime in one run.' },
-] as const satisfies readonly { id: string; name: string; mode: RunMode; reward: number; detail: string }[];
+] as const satisfies readonly { id: string; name: string; mode: import('./Run').RunMode; reward: number; detail: string }[];
 
 export function achievements(career: CareerData, distance: number) {
   return [

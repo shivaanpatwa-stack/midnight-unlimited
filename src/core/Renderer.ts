@@ -7,6 +7,26 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+/**
+ * Subtle radial motion blur for speed. The centre of the screen (the road ahead) is
+ * left sharp; only the periphery streaks, so the road stays readable.
+ */
+const RadialBlurShader = {
+  uniforms: { tDiffuse: { value: null }, uStrength: { value: 0 }, uCenter: { value: new THREE.Vector2(0.5, 0.56) } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uStrength; uniform vec2 uCenter; varying vec2 vUv;
+    void main() {
+      vec2 dir = vUv - uCenter;
+      float m = smoothstep(0.16, 0.72, length(dir * vec2(1.6, 1.0)));
+      vec4 acc = texture2D(tDiffuse, vUv);
+      float k = uStrength * m;
+      for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * (k * float(i) / 6.0));
+      gl_FragColor = acc / 7.0;
+    }`,
+};
 import { GRAPHICS_PRESETS, type GraphicsPreset, type QualityLevel, type UserSettings } from './Settings';
 
 export class Renderer {
@@ -15,6 +35,8 @@ export class Renderer {
   private composer: EffectComposer;
   private renderPass: RenderPass;
   private bloom: UnrealBloomPass;
+  private blur: ShaderPass;
+  private blurStrength = 0;
   preset: GraphicsPreset;
   quality: QualityLevel;
   adaptive = true;
@@ -47,6 +69,9 @@ export class Renderer {
     // High threshold: only genuinely bright emitters (lamps, neon, tail lights) bloom.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 0.92);
     this.composer.addPass(this.bloom);
+    this.blur = new ShaderPass(RadialBlurShader);
+    this.blur.enabled = false;
+    this.composer.addPass(this.blur);
     this.composer.addPass(new OutputPass());
     this.renderer.info.autoReset = false;
     this.applyPreset();
@@ -172,9 +197,17 @@ export class Renderer {
     this.bloom.strength = s;
   }
 
+  /** Radial motion blur amount (0 = off, ~0.05 = strong). Disabled on the Low preset. */
+  setMotionBlur(s: number): void {
+    this.blurStrength = this.quality === 'low' ? 0 : s;
+    this.blur.enabled = this.blurStrength > 0.002;
+    this.blur.uniforms.uStrength.value = this.blurStrength;
+  }
+
   render(scene: THREE.Scene, camera: THREE.Camera): void {
     this.renderer.info.reset();
-    if (this.bloomEnabled) {
+    this.bloom.enabled = this.bloomEnabled;
+    if (this.bloomEnabled || this.blur.enabled) {
       this.renderPass.scene = scene;
       this.renderPass.camera = camera;
       this.composer.render();

@@ -55,6 +55,7 @@ export function tireGeometry(r: number, w: number, segments = 40): THREE.BufferG
   // Lathe profile must run in +y; points ordered from -hw to +hw. Reverse for outward normals.
   const pts = prof.map(([x, y]) => new THREE.Vector2(x, y)).reverse();
   g = new THREE.LatheGeometry(pts, segments).rotateZ(Math.PI / 2);
+  g.userData.shared = true; // cached: never disposed with a car
   tireCache.set(key, g);
   return g;
 }
@@ -130,6 +131,13 @@ export function rimGeometry(design: WheelDesign, r: number, width = 0.26): THREE
     case 'turbine':
       for (let i = 0; i < 14; i++) parts.push(spokeGeom(hubR * 0.9, out, 0.028, 0.034, 0.022, 0.03, (i / 14) * Math.PI * 2, 0.9));
       break;
+    case 'aero': {
+      // Smooth aero cover: a near-flat disc with five small cooling slots near the rim.
+      const face = [new THREE.Vector2(hubR * 0.9, -0.004), new THREE.Vector2(rr * 0.55, -0.012), new THREE.Vector2(rr * 0.8, -0.02), new THREE.Vector2(rr * 0.88, -0.012)];
+      parts.push(new THREE.LatheGeometry(face, 40).rotateZ(-Math.PI / 2));
+      for (let i = 0; i < 5; i++) parts.push(spokeGeom(rr * 0.62, rr * 0.8, 0.03, 0.05, 0.006, 0.0, (i / 5) * Math.PI * 2 + 0.3, 0.6));
+      break;
+    }
     case 'split6':
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -139,6 +147,7 @@ export function rimGeometry(design: WheelDesign, r: number, width = 0.26): THREE
       break;
   }
   const g = merge(parts);
+  g.userData.shared = true;
   rimCache.set(key, g);
   return g;
 }
@@ -453,5 +462,13 @@ export function exhaustPositions(b: BodyShape, y: number, L2: number): THREE.Vec
       return [-0.36, -0.27, 0.27, 0.36].map((o) => new THREE.Vector3(W * o, y + 0.03, -L2));
     case 'center':
       return [new THREE.Vector3(-0.07, y + 0.02, -L2), new THREE.Vector3(0.07, y + 0.02, -L2)];
+    case 'side': {
+      // Side pipes exit just ahead of the rear wheels (z is set by the caller).
+      const zR = b.axleShift - b.wheelbase / 2 + b.wheelRadius + 0.2;
+      return [new THREE.Vector3(-W / 2 - 0.05, b.clearance + 0.1, zR), new THREE.Vector3(W / 2 + 0.05, b.clearance + 0.1, zR)];
+    }
+    case 'none':
+    default:
+      return [];
   }
 }

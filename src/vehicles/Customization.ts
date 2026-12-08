@@ -6,7 +6,7 @@
 import type { HandlingStats, VehicleDef } from './VehicleDefs';
 
 export type Finish = 'gloss' | 'metallic' | 'matte' | 'pearl';
-export type WheelDesign = 'spoke5' | 'mesh' | 'dish' | 'turbine' | 'split6';
+export type WheelDesign = 'spoke5' | 'mesh' | 'dish' | 'turbine' | 'split6' | 'aero';
 export type SpoilerType = 'none' | 'ducktail' | 'wing' | 'gtwing';
 export type BodyKit = 'stock' | 'street' | 'widebody';
 export type Bumper = 'stock' | 'track' | 'club';
@@ -43,7 +43,7 @@ export interface CustomizationConfig {
 }
 
 export const FINISHES: Finish[] = ['gloss', 'metallic', 'matte', 'pearl'];
-export const WHEEL_DESIGNS: WheelDesign[] = ['spoke5', 'mesh', 'dish', 'turbine', 'split6'];
+export const WHEEL_DESIGNS: WheelDesign[] = ['spoke5', 'mesh', 'dish', 'turbine', 'split6', 'aero'];
 export const SPOILERS: SpoilerType[] = ['none', 'ducktail', 'wing', 'gtwing'];
 export const BODY_KITS: BodyKit[] = ['stock', 'street', 'widebody'];
 
@@ -56,6 +56,7 @@ export function defaultCustomization(def: VehicleDef): CustomizationConfig {
     supercar: { spoiler: 'none', wheelDesign: 'turbine', bodyKit: 'stock', finish: 'pearl' },
     muscle: { spoiler: 'ducktail', wheelDesign: 'dish', bodyKit: 'stock', secondaryColor: '#111111' },
   };
+  // v1.2 cars carry their own factory look; it wins over the class default.
   return {
     primaryColor: hex(def.defaultColor),
     secondaryColor: '#16161a',
@@ -70,6 +71,7 @@ export function defaultCustomization(def: VehicleDef): CustomizationConfig {
     windowTint: 0.55,
     performance: { engine: 0, tires: 0, nitro: 0, weight: 0 },
     ...(byArch[def.archetype] ?? {}),
+    ...(def.look ?? {}),
   };
 }
 

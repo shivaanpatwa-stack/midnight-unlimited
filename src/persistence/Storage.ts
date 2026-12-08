@@ -1,12 +1,24 @@
-import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type UserSettings } from '../core/Settings';
+import { AI_DIFFICULTIES, DEFAULT_SETTINGS, DIFFICULTIES, DIFFICULTY_ASSISTS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type UserSettings } from '../core/Settings';
 import { CHALLENGES, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
-import { RUN_MODES, type RunMode } from '../game/Run';
+import { RUN_MODES } from '../game/Run';
 import { defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
 import { VEHICLES } from '../vehicles/VehicleDefs';
 import { ACTIONS, BINDINGS_VERSION } from '../input/InputManager';
 
-const KEY = 'midnight-unlimited:save';
-const VERSION = 3;
+/**
+ * Save slot. `?save=<name>` in the URL selects an isolated slot (used for testing so a
+ * player's real save is never touched). Without it the normal save key is used.
+ */
+function saveKey(): string {
+  const slot = new URLSearchParams(location.search).get('save');
+  return slot && /^[\w-]{1,40}$/.test(slot) ? `midnight-unlimited:save:${slot}` : 'midnight-unlimited:save';
+}
+const KEY = saveKey();
+/**
+ * v4 (1.2): driving assists, sensitivity, difficulty, audio mix, effects toggles.
+ * v5 (1.2): records by track/day, rival ladder, championship progress, titles.
+ */
+export const VERSION = 5;
 
 export interface SaveData {
   version: number;
@@ -43,7 +55,7 @@ const nonnegative = (value: unknown, fallback = 0) =>
 
 function decode(raw: string): SaveData {
   const save = JSON.parse(raw) as Partial<SaveData> | null;
-  if (!save || (save.version !== 1 && save.version !== 2 && save.version !== VERSION)) throw new Error('Unsupported Midnight save file.');
+  if (!save || typeof save.version !== 'number' || save.version < 1 || save.version > VERSION) throw new Error('Unsupported Midnight save file.');
   const data = defaults();
   const s = save.settings;
   if (s && Object.hasOwn(GRAPHICS_PRESETS, s.quality)) {
@@ -64,6 +76,18 @@ function decode(raw: string): SaveData {
     data.settings[key] = Math.min(1, nonnegative(s?.[key], data.settings[key]));
   }
   data.settings.resolutionScale = Math.min(1.5, Math.max(0.5, nonnegative(s?.resolutionScale, 1)));
+  // Added in v1.2 (save v4). Older saves get the new defaults, including the new steering default.
+  if (s && typeof s.steeringSensitivity === 'number') data.settings.steeringSensitivity = Math.min(2, nonnegative(s.steeringSensitivity, DEFAULT_SETTINGS.steeringSensitivity));
+  if (s && DIFFICULTIES.includes(s.difficulty)) data.settings.difficulty = s.difficulty;
+  data.settings.assists = { ...DIFFICULTY_ASSISTS[data.settings.difficulty] };
+  if (s?.assists && typeof s.assists === 'object') {
+    for (const key of Object.keys(data.settings.assists) as (keyof UserSettings['assists'])[]) {
+      if (typeof s.assists[key] === 'boolean') data.settings.assists[key] = s.assists[key];
+    }
+  }
+  for (const key of ['motionBlur', 'speedEffects'] as const) if (typeof s?.[key] === 'boolean') data.settings[key] = s[key];
+  for (const key of ['musicVolume', 'ambienceVolume'] as const) data.settings[key] = Math.min(1, nonnegative(s?.[key], data.settings[key]));
+  if (s && AI_DIFFICULTIES.includes(s.aiDifficulty)) data.settings.aiDifficulty = s.aiDifficulty;
 
   for (const key of Object.keys(data.stats) as (keyof SaveData['stats'])[]) data.stats[key] = nonnegative(save.stats?.[key]);
   for (const car of VEHICLES) {
@@ -80,9 +104,21 @@ function decode(raw: string): SaveData {
       if (Array.isArray(career.owned) && career.owned.includes(car.id) && !data.career.owned.includes(car.id)) data.career.owned.push(car.id);
     }
     data.career.challenges = CHALLENGES.filter((c) => Array.isArray(career.challenges) && career.challenges.includes(c.id)).map((c) => c.id);
-    for (const mode of Object.keys(RUN_MODES) as RunMode[]) {
-      const value = nonnegative(career.records?.[mode]);
-      if (value > 0) data.career.records[mode] = value;
+    if (career.records && typeof career.records === 'object') {
+      for (const [key, raw] of Object.entries(career.records as Record<string, unknown>)) {
+        const mode = key.split(':')[0];
+        if (!Object.hasOwn(RUN_MODES, mode) || !/^[\w:-]{1,40}$/.test(key)) continue;
+        const value = nonnegative(raw);
+        if (value > 0) data.career.records[key] = value;
+      }
+    }
+    data.career.rivals = Array.isArray(career.rivals) ? career.rivals.filter((r: unknown) => typeof r === 'string' && /^[\w-]{1,24}$/.test(r)).slice(0, 20) : [];
+    data.career.titles = Math.floor(nonnegative(career.titles, 0));
+    const ch = career.championship;
+    if (ch && typeof ch === 'object' && Number.isInteger(ch.round) && ch.round >= 0 && ch.round < 4 && ch.points && typeof ch.points === 'object') {
+      const points: Record<string, number> = {};
+      for (const [name, v] of Object.entries(ch.points as Record<string, unknown>)) if (typeof name === 'string' && name.length < 40) points[name] = Math.floor(nonnegative(v));
+      data.career.championship = { round: ch.round, points, history: Array.isArray(ch.history) ? ch.history.filter((h: unknown) => typeof h === 'string').slice(0, 8) : [] };
     }
   } else if (save.version === 1) {
     for (const car of VEHICLES) {

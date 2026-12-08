@@ -57,16 +57,18 @@ export const paints = [
   ['Graphite', '#2b343a'], ['Tourmaline', '#728d79'], ['Amethyst', '#8d78ad'], ['Champagne', '#d9b465'],
 ];
 
-export const wheelNames: Record<WheelDesign, string> = { spoke5: 'Five-spoke', mesh: 'Mesh', dish: 'Deep dish', turbine: 'Turbine', split6: 'Split six' };
+export const wheelNames: Record<WheelDesign, string> = { spoke5: 'Five-spoke', mesh: 'Mesh', dish: 'Deep dish', turbine: 'Turbine', split6: 'Split six', aero: 'Aero cover' };
 const rims: Record<WheelDesign, [number, string]> = {
   spoke5: [5, 'M25 23 19 9l4-2 5 13-1 4Z'], mesh: [10, 'M24 23 18 8l2-1 6 12 2-12 2 1-3 16Z'],
   dish: [5, 'M23 23 18 13l4-2h5l2 12Z'], turbine: [12, 'M24 24C25 18 22 12 19 9l3-2c5 6 6 10 5 18Z'],
   split6: [6, 'm24 24-8-15 2-1 7 11 1-12h3l-1 17Z'],
+  aero: [5, 'M23 12.5 26 9l3 3.5-3 1.5Z'],
 };
 
 export function wheelVisual(design: WheelDesign): string {
   const [count, spoke] = rims[design];
-  return `<svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" class="tire"/><circle cx="26" cy="26" r="19" class="rim-barrel"/>${Array.from({ length: count }, (_, i) => `<path d="${spoke}" class="rim-spoke" transform="rotate(${i * 360 / count} 26 26)"/>`).join('')}<circle cx="26" cy="26" r="5" class="rim-hub"/></svg>`;
+  const face = design === 'aero' ? '<circle cx="26" cy="26" r="17.5" class="rim-spoke"/>' : '';
+  return `<svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" class="tire"/><circle cx="26" cy="26" r="19" class="rim-barrel"/>${face}${Array.from({ length: count }, (_, i) => `<path d="${spoke}" class="rim-spoke" transform="rotate(${i * 360 / count} 26 26)"/>`).join('')}<circle cx="26" cy="26" r="5" class="rim-hub"/></svg>`;
 }
 
 export const modeVisuals: Record<RunMode, { route: string; position: string }> = {
@@ -74,8 +76,14 @@ export const modeVisuals: Record<RunMode, { route: string; position: string }> =
   time: { route: 'Neon city', position: 'center 52%' }, sprint: { route: 'Elevated expressway', position: 'center 63%' },
   stunt: { route: 'Industrial district', position: 'center 48%' }, zen: { route: 'Coastal road', position: 'center 55%' },
   custom: { route: 'Your route', position: 'center 56%' },
+  circuit: { route: 'Closed circuits', position: 'center 56%' }, elimination: { route: 'Neon District', position: 'center 54%' },
+  drag: { route: 'Bayside drag strip', position: 'center 58%' }, checkpoint: { route: 'Wangan Highway', position: 'center 56%' },
+  precision: { route: 'Coastline Route', position: 'center 55%' }, gymkhana: { route: 'Bayside arena', position: 'center 50%' },
+  survival: { route: 'Neon arena', position: 'center 52%' }, arcade: { route: 'Random road', position: 'center 56%' },
+  rival: { route: "Each rival's home road", position: 'center 56%' }, championship: { route: 'Four venues', position: 'center 58%' },
 };
 
+/** Mode preview images (in-game captures, see src/assets/README.md). */
 export function modeImage(mode: RunMode): string {
   return `${import.meta.env.BASE_URL}previews/${mode}.webp`;
 }

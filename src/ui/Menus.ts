@@ -1,12 +1,12 @@
 import type { MidnightEngine, SessionOptions, ShowroomView } from '../game/EngineAPI';
 import { careerLevel, CHALLENGES } from '../game/Career';
-import { RUN_MODES, type RunMode } from '../game/Run';
+import { RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
 import type { Action } from '../input/InputManager';
-import { TRAFFIC_DENSITIES, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
+import { DIFFICULTY_ASSISTS, TRAFFIC_DENSITIES, type AiDifficulty, type DrivingAssists, type DrivingDifficulty, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
 import type { CustomizationConfig, PerformanceUpgrades, WheelDesign } from '../vehicles/Customization';
 import type { BiomeId } from '../world/Biomes';
 import { GarageStudio, type GarageTab } from './GarageStudio';
-import { careerScreen, challengeScreen, dealership, handlingHelp, home, modes, settings } from './MenuScreens';
+import { careerScreen, challengeScreen, dealership, difficultyHelp, handlingHelp, home, modes, settings } from './MenuScreens';
 import { button, cr, download, icon, iconButton, km, num, range, time } from './Presentation';
 
 const TABS = ['Drive', 'Modes', 'Garage', 'Dealership', 'Career', 'Challenges', 'Settings'] as const;
@@ -36,6 +36,11 @@ export class Menus {
   private weather = 'dynamic';
   private traffic: TrafficDensity | '' = '';
   private environment = '';
+  private modeGroup: ModeCategory = 'free';
+  private modeDifficulty: AiDifficulty | '' = '';
+  private track = 0;
+  private rivalId = '';
+  private arcade: 'daily' | 'shuffle' = 'daily';
   private pauseSettings = false;
   private photoHidden = false;
   private noticeTimer = 0;
@@ -150,7 +155,11 @@ export class Menus {
     let content: string;
     switch (this.tab) {
       case 'Drive': content = home(g); break;
-      case 'Modes': content = modes(this.mode, this.environment, this.weather, this.traffic, save.settings.trafficDensity); break;
+      case 'Modes': content = modes({
+        group: this.modeGroup, mode: this.mode, environment: this.environment, weather: this.weather, traffic: this.traffic,
+        defaultTraffic: save.settings.trafficDensity, difficulty: this.modeDifficulty, defaultDifficulty: save.settings.aiDifficulty,
+        track: this.track, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
+      }); break;
       case 'Garage': content = this.garage.render(); break;
       case 'Dealership': content = dealership(g, this.dealerIndex, this.compare); break;
       case 'Career': content = careerScreen(g, this.careerTab); break;
@@ -221,6 +230,18 @@ export class Menus {
   private renderResults(): void {
     const r = this.engine.getResult();
     if (!r) return;
+    if (r.details) {
+      // v1.2 modes: a dedicated results screen per mode.
+      const table = r.table ? `<table class="result-table"><thead><tr>${r.table.head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${r.table.rows.map((row, i) => `<tr${i === r.table!.highlight ? ' class="you"' : ''}>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+      this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" aria-label="Run results">
+        <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${r.title ?? (r.success ? 'Target met' : 'Run ended')}</h1>
+        <div class="stat-grid">${r.details.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
+        ${table}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
+        <div class="result-reward"><span class="micro">Run earnings</span><strong>+${cr(r.credits)}</strong><span>+${num(r.xp)} XP</span></div>
+        <div class="result-actions">${button(r.nextRound ? `Next round ${icon('drive')}` : `Drive again ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to garage`, 'menu')}</div></section>`;
+      this.reveal(this.overlay.firstElementChild);
+      return;
+    }
     const title = r.remaining === null ? 'Drive complete' : r.mode === 'sprint' && r.success ? 'Race won' : r.success ? 'Target met' : 'Run ended';
     const result = r.mode === 'stunt' ? `${r.progress.toFixed(2)} s` : r.mode === 'drift' ? `${num(r.progress)} pts` : time(r.elapsed);
     const runStat = r.mode === 'stunt' ? 'Airtime' : r.mode === 'drift' ? 'Banked drift' : 'Elapsed time';
@@ -250,6 +271,10 @@ export class Menus {
 
   private start(mode: RunMode, challengeId?: string): void {
     const options: SessionOptions = { mode, challengeId };
+    if (this.modeDifficulty) options.difficulty = this.modeDifficulty;
+    if (mode === 'circuit') options.track = this.track;
+    if (mode === 'rival' && this.rivalId) options.rivalId = this.rivalId;
+    if (mode === 'arcade') options.arcade = this.arcade;
     if (mode === 'custom') {
       options.biome = this.environment ? this.environment as BiomeId : undefined;
       options.trafficDensity = this.traffic ? TRAFFIC_DENSITIES[this.traffic].scale : undefined;
@@ -292,6 +317,13 @@ export class Menus {
     const d = control.dataset;
     const g = this.engine;
     if (d.tab) { this.setTab(d.tab as Tab); return; }
+    if (d.group) {
+      this.modeGroup = d.group as ModeCategory;
+      const first = (Object.keys(RUN_MODES) as RunMode[]).find((m) => RUN_MODES[m].group === this.modeGroup);
+      if (first && RUN_MODES[this.mode].group !== this.modeGroup) this.mode = first;
+      this.refresh(`[data-group="${d.group}"]`);
+      return;
+    }
     if (d.mode) {
       this.mode = d.mode as RunMode;
       this.refresh(`[data-mode="${d.mode}"]`);
@@ -338,6 +370,7 @@ export class Menus {
     switch (action) {
       case 'quick-drive': this.start('endless'); break;
       case 'drive': this.start(this.mode); break;
+      case 'champ-reset': g.resetChampionship(); this.refresh('[data-act="drive"]'); break;
       case 'challenge': {
         const challenge = CHALLENGES.find(({ id }) => id === value);
         if (challenge) this.start(challenge.mode, challenge.id);
@@ -454,6 +487,10 @@ export class Menus {
     if (d.run === 'weather') this.weather = input.value;
     if (d.run === 'traffic') this.traffic = input.value as TrafficDensity | '';
     if (d.run === 'environment') this.environment = input.value;
+    if (d.run === 'difficulty') this.modeDifficulty = input.value as AiDifficulty | '';
+    if (d.run === 'track') { this.track = Number(input.value) || 0; this.refresh('[data-run="track"]'); }
+    if (d.run === 'rival') { this.rivalId = input.value; this.refresh('[data-run="rival"]'); }
+    if (d.run === 'arcade') this.arcade = input.value === 'shuffle' ? 'shuffle' : 'daily';
     if (d.garage === 'car') {
       this.garage.stopContinuousEdit();
       g.setVehicle(input.value);
@@ -478,10 +515,21 @@ export class Menus {
         this.updateDraftActions();
       }
     }
+    if (d.assist) {
+      g.updateSettings({ assists: { ...g.getSettings().assists, [d.assist as keyof DrivingAssists]: input.checked } });
+    }
+    if (d.setting === 'difficulty') {
+      // A difficulty preset sets assist strength and resets the switches to its defaults.
+      const difficulty = input.value as DrivingDifficulty;
+      g.updateSettings({ difficulty, assists: { ...DIFFICULTY_ASSISTS[difficulty] } });
+      this.refresh('[data-setting="difficulty"]');
+      return;
+    }
     if (d.setting === 'quality') { g.setQuality(input.value as QualityLevel); this.refresh('[data-setting="quality"]'); }
     else if (d.setting && input.type !== 'range') {
       g.updateSettings({ [d.setting]: input.type === 'checkbox' ? input.checked : input.value });
       if (d.setting === 'handling') input.closest('.settings-grid')!.querySelector('[data-handling-help]')!.textContent = handlingHelp(input.value as UserSettings['handling']);
+      if (d.setting === 'difficulty') input.closest('.settings-grid')!.querySelector('[data-difficulty-help]')!.textContent = difficultyHelp(input.value as DrivingDifficulty);
     }
     if (d.import !== undefined && input.files?.[0]) {
       void input.files[0].text().then((raw) => {

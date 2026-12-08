@@ -2,6 +2,7 @@
  * Action-based input. Gameplay code reads actions/axes, never raw keys, so
  * keys can be remapped and gamepads plugged in without touching gameplay.
  */
+import { clamp } from '../core/rng';
 
 export type Action =
   | 'accelerate'
@@ -14,11 +15,13 @@ export type Action =
   | 'camera'
   | 'reset'
   | 'pause'
-  | 'lookBack';
+  | 'lookBack'
+  | 'shiftUp'
+  | 'shiftDown';
 
 export const ACTIONS: Action[] = [
   'accelerate', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'nitro',
-  'jump', 'camera', 'reset', 'pause', 'lookBack',
+  'jump', 'camera', 'reset', 'pause', 'lookBack', 'shiftUp', 'shiftDown',
 ];
 
 /** KeyboardEvent.code values. Arrow-key driving layout (bindings version 2). */
@@ -34,6 +37,9 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   reset: ['KeyR'],
   pause: ['Escape'],
   lookBack: ['KeyV'],
+  // v1.2: only used with manual transmission (automatic is the default).
+  shiftUp: ['KeyW'],
+  shiftDown: ['KeyQ'],
 };
 
 /** Bump when DEFAULT_BINDINGS changes so saved copies of old defaults are upgraded. */
@@ -57,6 +63,8 @@ const LEGACY_DEFAULTS: Record<number, Record<Action, string[]>> = {
     reset: ['KeyR'],
     pause: ['Escape', 'KeyP'],
     lookBack: ['KeyV'],
+    shiftUp: [],
+    shiftDown: [],
   },
 };
 
@@ -74,7 +82,7 @@ export function migrateBindings(saved: Record<string, string[]> | null | undefin
   for (const a of ACTIONS) {
     const list = saved[a];
     if (!Array.isArray(list)) continue;
-    if (legacy && same(list, legacy[a])) continue; // untouched old default
+    if (legacy && legacy[a] && same(list, legacy[a])) continue; // untouched old default
     out[a] = list.filter((c) => typeof c === 'string');
     custom.push(a);
   }
@@ -121,6 +129,8 @@ export class InputManager {
   blockBoundKeys = true;
   /** Smoothed keyboard steering, gives analogue feel to digital keys. */
   private steerSmoothed = 0;
+  /** Steering sensitivity (0..2). Higher = quicker build-up of keyboard steering. */
+  steerSensitivity = 1.45;
   private listening: ((code: string) => void) | null = null;
 
   constructor(bindings?: Record<string, string[]> | null, bindingsVersion = BINDINGS_VERSION) {
@@ -217,8 +227,17 @@ export class InputManager {
   poll(dt: number): void {
     this.pollGamepad();
     const target = (this.isDown('steerRight') ? 1 : 0) - (this.isDown('steerLeft') ? 1 : 0);
-    // Faster return to centre than turn-in feels more responsive.
-    const rate = target === 0 || Math.sign(target) !== Math.sign(this.steerSmoothed) ? 9 : 5.5;
+    // v1.2: at 100 % sensitivity this is exactly the v1.1 keyboard response. Above 100 %
+    // a key press responds at once (a small immediate input, no dead time), builds up
+    // faster and returns to centre faster. Below 100 % it builds up more slowly.
+    const sens = Math.max(0.1, this.steerSensitivity);
+    const boost = clamp((sens - 1) / 0.45, 0, 1.3); // 0 at 100 %, 1 at the 145 % default
+    const snap = 0.22 * boost;
+    const reversing = target !== 0 && Math.sign(target) !== Math.sign(this.steerSmoothed);
+    if (snap > 0 && target !== 0 && (reversing || Math.abs(this.steerSmoothed) < snap)) this.steerSmoothed = target * snap;
+    const rise = sens >= 1 ? Math.min(13, 5.5 + 6.45 * (sens - 1)) : Math.max(3, 5.5 * Math.sqrt(sens));
+    const ret = Math.min(13, 9 + 4 * boost);
+    const rate = target === 0 || reversing ? ret : rise;
     this.steerSmoothed += (target - this.steerSmoothed) * (1 - Math.exp(-rate * dt));
     if (Math.abs(this.steerSmoothed) < 0.001) this.steerSmoothed = 0;
   }

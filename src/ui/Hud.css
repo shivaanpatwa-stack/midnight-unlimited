@@ -60,3 +60,17 @@
   .hud-combos { width: 31vw; }
   .hud-popups > div { font-size: 10px; }
 }
+
+/* v1.2: soft blue edge glow while boosting (never covers the road ahead). */
+.hud::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 380ms ease;
+  background: radial-gradient(ellipse 75% 70% at 50% 54%, transparent 62%, #5f9dff1c 84%, #6fa8ff3a 100%); }
+.hud.boosting::before { opacity: 1; }
+.hud.no-speedfx::before, .reduce-motion .hud::before { display: none; }
+.shift-now [data-read='redline'] { color: var(--accent-bright); }
+
+/* v1.2 mode objectives: checklist lines and coloured pop-ups. */
+.objective-lines { white-space: pre-line; font-size: 12px; line-height: 1.55; color: var(--muted); margin-top: 6px; }
+.objective-lines:empty { display: none; }
+.hud-popups > div[data-kind='bad'] { border-left-color: var(--accent-bright); }
+.hud-popups > div[data-kind='bad'] strong { color: var(--accent-bright); }
+.hud-popups > div[data-kind='info'] { border-left-color: var(--muted); }

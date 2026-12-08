@@ -36,6 +36,8 @@ export class CameraRig {
   /** 0..1 user setting. */
   shakeAmount = 0.7;
   reducedMotion = false;
+  /** Settings → Speed effects. Off keeps a gentle FOV change only. */
+  speedEffects = true;
   private camYaw = 0;
   private pos = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -142,10 +144,12 @@ export class CameraRig {
       const driftTarget = clamp(t.slip, -0.7, 0.7) * lerp(0.9, 2.2, cb) * this.driftBlend;
       this.driftOffset += (driftTarget - this.driftOffset) * damp(2.2, dt);
       const sp = clamp(speed / 90, 0, 1);
-      const chaseDist = (5.0 + sp * 1.0) * this.distanceScale - this.nitroBlend * 0.3;
+      // v1.2: the camera eases back and down a little at speed (stretches the road) and
+      // tucks in slightly under nitro, so speed reads without hiding the car.
+      const chaseDist = (5.0 + sp * 1.15) * this.distanceScale - this.nitroBlend * 0.35;
       const cineDist = 7.6 + sp * 1.6;
       const dist = lerp(chaseDist, cineDist, cb);
-      const targetH = lerp(1.62 + (this.distanceScale - 1) * 1.1, 1.2, cb) + (t.airborne ? 0.45 : 0);
+      const targetH = lerp(1.62 + (this.distanceScale - 1) * 1.1 - sp * 0.14, 1.2, cb) + (t.airborne ? 0.45 : 0);
       this.height += (targetH - this.height) * damp(2.5, dt);
       const swing = !this.reducedMotion ? Math.sin(this.time * 0.17) * 1.6 * cb : 0;
       const side = this.driftOffset + swing + 0.9 * cb;
@@ -209,7 +213,9 @@ export class CameraRig {
     }
 
     // Speed-responsive field of view, with a nitro kick.
-    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp(speed / 95, 0, 1) * 9 + this.nitroBlend * 6 + (t.airborne ? 2 : 0);
+    // v1.2: a stronger, eased curve (little change in town, widening at motorway speed).
+    const fx = this.speedEffects ? 1 : 0.45;
+    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp(speed / 95, 0, 1) ** 1.3 * 12 * fx + this.nitroBlend * 7 * fx + (t.airborne ? 2 : 0);
     this.fov = lerp(this.fov, targetFov, damp(2.5, dt));
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;

@@ -191,28 +191,30 @@ class SpeedLines {
   private pos: Float32Array;
   private data: Float32Array; // angle, radius, z
   private mat: THREE.LineBasicMaterial;
-  private n = 70;
+  private n = 64;
   constructor() {
     this.pos = new Float32Array(this.n * 6);
     this.data = new Float32Array(this.n * 3);
     for (let i = 0; i < this.n; i++) this.respawn(i, -Math.random() * 40);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.mat = new THREE.LineBasicMaterial({ color: 0xbcd4ff, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false });
+    // Depth-tested: lines pass behind the car and the ground instead of being drawn over them.
+    this.mat = new THREE.LineBasicMaterial({ color: 0xbcd4ff, transparent: true, opacity: 0, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false });
     this.lines = new THREE.LineSegments(g, this.mat);
     this.lines.frustumCulled = false;
     this.lines.renderOrder = 20;
   }
   private respawn(i: number, z: number): void {
-    this.data[i * 3] = Math.random() * Math.PI * 2;
-    this.data[i * 3 + 1] = 1.6 + Math.random() * 3.5;
+    // Sides and sky only (-30..210 degrees): never across the road ahead or the car.
+    this.data[i * 3] = -Math.PI / 6 + Math.random() * (Math.PI * 4 / 3);
+    this.data[i * 3 + 1] = 2.8 + Math.random() * 3.2;
     this.data[i * 3 + 2] = z;
   }
   update(dt: number, speed: number, intensity: number): void {
-    this.mat.opacity += (intensity * 0.35 - this.mat.opacity) * damp(5, dt);
+    this.mat.opacity += (intensity * 0.24 - this.mat.opacity) * damp(5, dt);
     this.lines.visible = this.mat.opacity > 0.01;
     if (!this.lines.visible) return;
-    const len = 1 + speed * 0.06;
+    const len = 0.6 + speed * 0.035;
     for (let i = 0; i < this.n; i++) {
       let z = this.data[i * 3 + 2] + speed * 1.4 * dt;
       if (z > -1) {
@@ -310,6 +312,9 @@ export class Effects {
     this.flameTipMat = new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(0.55, 0.8, 1.9), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     this.wetMatTail = new THREE.MeshBasicMaterial({ map: streakTexture(), color: 0xff2a1a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     this.wetMatHead = new THREE.MeshBasicMaterial({ map: streakTexture(), color: 0xd8e4ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    // These live on whichever car is active; mark them so disposing a car never frees them.
+    for (const m of [this.flameMat, this.flameCoreMat, this.flameTipMat, this.wetMatTail, this.wetMatHead]) m.userData.shared = true;
+    this.flameGeo.userData.shared = true;
   }
 
   setViewportHeight(h: number): void {
@@ -483,13 +488,15 @@ export class Effects {
   }
 
   /** World-level per-frame update. */
-  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean): void {
+  update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean, speedEffects = true): void {
     this.smoke.update(dt, origin);
     this.glow.update(dt, origin);
     this.rain.update(time, camera.position, carVel, rain);
-    const lineIntensity = clamp((speed - 55) / 30, 0, 1) * 0.7 + (nitro ? 0.6 : 0);
-    this.speedLines.lines.visible = !reducedMotion;
-    if (!reducedMotion) this.speedLines.update(dt, speed, Math.min(1, lineIntensity));
+    // v1.2: lines start faintly at ~110 km/h and build with speed; nitro adds more.
+    const lineIntensity = clamp((speed - 30) / 45, 0, 1) ** 1.4 * 0.75 + (nitro ? 0.35 : 0);
+    const show = !reducedMotion && speedEffects;
+    this.speedLines.lines.visible = show;
+    if (show) this.speedLines.update(dt, speed, Math.min(1, lineIntensity));
   }
 
   shiftOrigin(dx: number, dy: number, dz: number): void {

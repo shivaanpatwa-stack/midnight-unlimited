@@ -1,3 +1,4 @@
+import type { AiDifficulty } from '../core/Settings';
 /**
  * THE public contract between the engine (Phase 1) and game layer / UI
  * (Phase 2). Phase 2 code should only talk to the engine through this
@@ -29,6 +30,14 @@ export interface SessionOptions {
   trafficDensity?: number;
   /** Force weather: true = rain all session, false = dry, undefined = dynamic. */
   rain?: boolean;
+  /** v1.2: AI / mode difficulty (defaults to Settings → AI opponents). */
+  difficulty?: AiDifficulty;
+  /** v1.2: circuit index (Circuit Racing). */
+  track?: number;
+  /** v1.2: rival to race (Rival Battles); defaults to the next on the ladder. */
+  rivalId?: string;
+  /** v1.2: Arcade Challenge — the daily set or a random shuffle. */
+  arcade?: 'daily' | 'shuffle';
 }
 
 /** Live read-only snapshot, cheap to call every frame. */
@@ -56,6 +65,10 @@ export interface Telemetry {
   fps: number;
   roadS: number;
   topSpeedKmh: number;
+  /** True when the player shifts gears (automatic transmission off). */
+  manualGearbox: boolean;
+  /** Manual only: revs relative to the shift point (≥ 0.86 = shift now). */
+  shiftLight: number;
 }
 
 export interface DebugInfo {
@@ -111,6 +124,8 @@ export interface MidnightEngine {
   orbitShowroom(yaw: number, pitch: number, zoom?: number): void;
   resetShowroomView(): void;
   buyVehicle(id: string): boolean;
+  /** v1.2: abandon the championship in progress (points reset). */
+  resetChampionship(): void;
   buyUpgrade(part: keyof PerformanceUpgrades): boolean;
   setVehicle(id: string): void;
   getCustomization(vehicleId?: string): CustomizationConfig;
