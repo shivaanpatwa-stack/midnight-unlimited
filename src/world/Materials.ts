@@ -83,6 +83,8 @@ void main() {
     col += win * (lit * wc * (0.35 + 0.9 * h21(id + 3.0)) + (1.0 - lit) * vec3(0.012, 0.016, 0.03));
     // floor separation bands
     col += vec3(0.017, 0.021, 0.025) * step(0.92, f.y);
+    float crown = smoothstep(0.28, 0.48, vLocal.y / (vLocal.y + 18.0)) * step(0.95, fract(uv.y * 0.12));
+    col += mix(vec3(0.03, 0.064, 0.095), vec3(0.12, 0.048, 0.062), archetype) * crown * step(0.52, archetype);
     col += vec3(0.042, 0.034, 0.027) * step(0.87, f.x) * (1.0 - step(0.28, archetype));
     float lobby = (1.0 - smoothstep(4.0, 4.2, vLocal.y)) * smoothstep(0.4, 0.5, vLocal.y);
     col += lobby * step(0.19, f.x) * step(f.x, 0.91) * vec3(0.12,0.094,0.07) * (0.3 + fract(vSeed * 13.7));
@@ -171,11 +173,13 @@ export function createWorldMaterials(renderer: THREE.WebGLRenderer): WorldMateri
       }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float puddle = puddleMask();
-        diffuseColor.rgb *= 1.0 - 0.18 * uWet - 0.3 * puddle;
+        float shoulder = smoothstep(0.42, 0.496, abs(vRoadUv.x - 0.5));
+        diffuseColor.rgb *= (1.0 - 0.18 * uWet - 0.28 * puddle) * (1.0 - 0.20 * shoulder);
         float edge = smoothstep(0.32, 0.49, abs(vRoadUv.x - 0.5) + rNoise(vRoadUv * vec2(12.0, 3.0)) * 0.055);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.49, 0.58, 0.7), edge * uSnow * 0.71);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.05, puddle);`);
+        float rubberRuns = pow(0.5 + 0.5 * sin((vRoadUv.x * 8.0 + 0.06) * 6.2832), 8.0);
+        roughnessFactor = mix(roughnessFactor, 0.14, min(0.94, puddle + uWet * rubberRuns * 0.20));`);
   };
   const barrier = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const terrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.15 });

@@ -2,6 +2,7 @@ import { TIME_OF_DAY, WEATHER } from '../world/Atmosphere';
 import type { MidnightEngine } from '../game/EngineAPI';
 import { RUN_MODES } from '../game/Run';
 import { icon } from './Presentation';
+import { IntegrityHud } from './IntegrityHud';
 import './Hud.css';
 
 const RPM_SEGMENTS = 22;
@@ -15,6 +16,7 @@ export class Hud {
   private readonly countdown: HTMLElement;
   private readonly objective: HTMLElement;
   private readonly scoreHud: HTMLElement;
+  private readonly integrity = new IntegrityHud();
   private readonly cache = new Map<string, string>();
   private timer = 0;
   private go = 0;
@@ -27,14 +29,14 @@ export class Hud {
     this.root.hidden = true;
     this.root.innerHTML = `
       <div class="hud-route"><span class="micro" data-read="mode"></span><strong data-read="route"></strong><span class="micro" data-read="conditions"></span></div>
-      <div class="hud-score"><span class="micro">Score</span><strong data-read="score"></strong><span class="micro" data-read="distance"></span></div>
+      <div class="hud-score"><span class="micro" data-read="score-label">Score</span><strong data-read="score"></strong><span class="micro" data-read="distance"></span></div>
       <div class="hud-objective" hidden>
         <div class="objective-detail"><span data-read="objective-label"></span><strong data-read="objective-time"></strong></div>
         <div class="objective-track"><i data-read="progress"></i></div>
         <div class="objective-readout"><span data-read="objective-progress"></span><b data-read="position"></b></div>
         <div class="objective-lines" data-read="objective-lines"></div>
       </div>
-      <div class="countdown" role="status" aria-live="polite" hidden><div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div><span data-read="countdown"></span></div>
+      <div class="countdown" role="status" aria-live="polite" hidden><div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div><span data-read="countdown"></span><span class="countdown-event" data-read="countdown-event"></span></div>
       <div class="hud-combos"><div class="hud-drift" hidden><span class="micro">Drift chain</span><div><strong data-read="drift"></strong><b data-read="multiplier"></b></div></div><div class="hud-popups"></div></div>
       <div class="hud-speed">
         <div class="tach-heading"><span class="micro">Engine RPM</span><span class="micro" data-read="redline"></span></div>
@@ -50,6 +52,7 @@ export class Hud {
     this.countdown = this.root.querySelector('.countdown')!;
     this.objective = this.root.querySelector('.hud-objective')!;
     this.scoreHud = this.root.querySelector('.hud-score')!;
+    this.root.append(this.integrity.root);
     parent.append(this.root);
     engine.events.on('session:start', () => {
       this.go = 0;
@@ -61,7 +64,7 @@ export class Hud {
     engine.events.on('drift:end', (e) => this.popup(e.banked ? 'Drift banked' : 'Drift lost', e.banked ? e.score : 0, e.multiplier));
     engine.events.on('mode:popup', (e) => this.popup(e.text, 0, 1, e.value, e.kind));
     engine.events.on('collision', ({ impact }) => {
-      if (impact < 9 || engine.getSettings().reducedMotion || this.motion.matches) return;
+      if (impact < 9 || !engine.getSettings().speedEffects || engine.getSettings().reducedMotion || this.motion.matches) return;
       this.root.animate([{ boxShadow: 'inset 0 0 78px #b92e494d' }, { boxShadow: 'inset 0 0 78px transparent' }], { duration: 290 });
     });
     engine.events.on('countdown:tick', ({ second }) => { if (!second) this.go = 0.7; });
@@ -115,7 +118,10 @@ export class Hud {
     const zen = r.mode === 'zen';
     this.root.classList.toggle('zen-hud', zen);
     this.root.classList.toggle('minimal-hud', settings.hudMode === 'minimal');
-    this.scoreHud.hidden = settings.hudMode === 'minimal' || r.objective !== null || zen || r.mode === 'sprint' || r.mode === 'time';
+    const showScore = !zen && !r.objective && !['sprint', 'time', 'checkpoint', 'circuit', 'championship'].includes(r.mode);
+    this.scoreHud.hidden = settings.hudMode === 'minimal' || (!showScore && !zen);
+    this.write('score-label', zen ? 'Distance' : 'Score');
+    this.integrity.update(g.getVehicleIntegrity?.(), settings.reducedMotion || this.motion.matches);
     this.root.classList.toggle('boosting', t.nitroActive);
     this.root.classList.toggle('no-speedfx', !settings.speedEffects);
     const mph = settings.units === 'mph';
@@ -126,7 +132,7 @@ export class Hud {
     this.write('route', t.inTunnel ? `${t.biomeName} · Tunnel` : t.biomeName);
     this.write('conditions', `${WEATHER[t.weather]} · ${TIME_OF_DAY[t.timeOfDay]}`);
     this.write('distance', `${((zen ? r.progress : t.distance) / 1000).toFixed(2)} km`);
-    this.write('score', t.score.toLocaleString());
+    this.write('score', zen ? `${(t.distance / 1000).toFixed(2)} km` : t.score.toLocaleString());
     this.drift.hidden = t.driftScore <= 0;
     this.write('drift', t.driftScore.toLocaleString());
     if (this.write('multiplier', `×${t.driftMultiplier}`) && t.driftMultiplier > 1 && !settings.reducedMotion && !this.motion.matches) {
@@ -134,6 +140,7 @@ export class Hud {
     }
     const countdown = r.countdown > 0 ? String(Math.ceil(r.countdown)) : this.go > 0 ? 'GO' : '';
     this.countdown.hidden = !countdown;
+    if (countdown) this.write('countdown-event', RUN_MODES[r.mode].name);
     if (this.write('countdown', countdown)) {
       this.countdown.dataset.lights = countdown;
       if (countdown && !settings.reducedMotion && !this.motion.matches) this.nodes.countdown.animate([{ opacity: 0.35, transform: 'scale(.83)' }, { opacity: 1, transform: 'none' }], { duration: 255, easing: 'ease-out' });

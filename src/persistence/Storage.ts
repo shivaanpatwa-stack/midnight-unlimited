@@ -15,6 +15,20 @@ function saveKey(): string {
 }
 const KEY = saveKey();
 const BACKUP_KEY = KEY + ":backup";
+
+// A presentation preference has its own slot-specific key and never rewrites career data.
+let introductionEnabled = true;
+export const introPreference = {
+  get(): boolean {
+    try { return (localStorage.getItem(KEY + ':intro-v1') ?? (introductionEnabled ? 'on' : 'off')) === 'on'; }
+    catch { return introductionEnabled; }
+  },
+  set(enabled: boolean): void {
+    introductionEnabled = enabled;
+    try { localStorage.setItem(KEY + ':intro-v1', enabled ? 'on' : 'off'); }
+    catch { /* Storage may be unavailable in private browsing. The session still remembers. */ }
+  },
+};
 /**
  * v4 (1.2): driving assists, sensitivity, difficulty, audio mix, effects toggles.
  * v5 (1.2): records by track/day, rival ladder, championship progress, titles.

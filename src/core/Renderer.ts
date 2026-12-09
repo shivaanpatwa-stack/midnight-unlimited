@@ -3,6 +3,7 @@
  * Also owns the night environment map used for wet-road and paint reflections.
  */
 import * as THREE from 'three';
+import { PHOTO_ASPECTS, PhotoFinishShader, type PhotoFinish } from './PhotoFinish';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -36,6 +37,7 @@ export class Renderer {
   private renderPass: RenderPass;
   private bloom: UnrealBloomPass;
   private blur: ShaderPass;
+  private photoFinish: ShaderPass;
   private blurStrength = 0;
   preset: GraphicsPreset;
   quality: QualityLevel;
@@ -72,6 +74,9 @@ export class Renderer {
     this.blur = new ShaderPass(RadialBlurShader);
     this.blur.enabled = false;
     this.composer.addPass(this.blur);
+    this.photoFinish = new ShaderPass(PhotoFinishShader);
+    this.photoFinish.enabled = false;
+    this.composer.addPass(this.photoFinish);
     this.composer.addPass(new OutputPass());
     this.renderer.info.autoReset = false;
     this.applyPreset();
@@ -204,10 +209,25 @@ export class Renderer {
     this.blur.uniforms.uStrength.value = this.blurStrength;
   }
 
-  render(scene: THREE.Scene, camera: THREE.Camera): void {
+  render(scene: THREE.Scene, camera: THREE.Camera, photo?: PhotoFinish): void {
+    this.photoFinish.enabled = !!photo;
+    if (photo) {
+      const uniforms = this.photoFinish.uniforms;
+      const ratio = PHOTO_ASPECTS[photo.aspect];
+      const canvasRatio = this.canvas.width / this.canvas.height;
+      uniforms.uExposure.value = 2 ** photo.exposure;
+      uniforms.uContrast.value = 1 + photo.contrast;
+      uniforms.uWarmth.value = photo.warmth;
+      uniforms.uVignette.value = photo.vignette;
+      uniforms.uFocus.value = photo.focus;
+      uniforms.uCrop.value.x = ratio > 0 ? Math.min(1, ratio / canvasRatio) : 1;
+      uniforms.uCrop.value.y = ratio > 0 ? Math.min(1, canvasRatio / ratio) : 1;
+      uniforms.uPixel.value.x = 1 / this.canvas.width;
+      uniforms.uPixel.value.y = 1 / this.canvas.height;
+    }
     this.renderer.info.reset();
     this.bloom.enabled = this.bloomEnabled;
-    if (this.bloomEnabled || this.blur.enabled) {
+    if (this.bloomEnabled || this.blur.enabled || this.photoFinish.enabled) {
       this.renderPass.scene = scene;
       this.renderPass.camera = camera;
       this.composer.render();
@@ -216,8 +236,20 @@ export class Renderer {
     }
   }
 
-  capture(): Promise<Blob> {
-    return new Promise((resolve, reject) => this.canvas.toBlob((blob) => {
+  capture(ratio = 0): Promise<Blob> {
+    let source = this.canvas;
+    if (ratio > 0) {
+      const { width, height } = source;
+      const output = document.createElement('canvas');
+      output.width = Math.min(width, Math.round(height * ratio));
+      output.height = Math.min(height, Math.round(width / ratio));
+      const ctx = output.getContext('2d');
+      if (!ctx) return Promise.reject(new Error('The browser could not crop this frame.'));
+      ctx.drawImage(source, Math.floor((width - output.width) / 2), Math.floor((height - output.height) / 2),
+        output.width, output.height, 0, 0, output.width, output.height);
+      source = output;
+    }
+    return new Promise((resolve, reject) => source.toBlob((blob) => {
       if (blob) resolve(blob);
       else reject(new Error('The browser could not capture this frame.'));
     }, 'image/png'));

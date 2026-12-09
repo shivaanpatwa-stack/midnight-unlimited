@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { glowTexture, mountainTexture, skylineTexture } from './Textures';
 import { SKY_LIGHT, type SessionClock } from './Atmosphere';
 import { Rng } from '../core/rng';
+import { ROUTE_ART } from './RouteArt';
+import type { BiomeId } from './Biomes';
 
 const skyVert = /* glsl */ `
 varying vec3 vDir;
@@ -32,6 +34,8 @@ void main() {
   col += uGlow * uGlowAmt * exp(-abs(h) * 9.0);
   vec3 dir = normalize(vDir);
   float haze = sin(dir.x * 13.0 + dir.z * 14.0) * cos(h * 24.0 + dir.z * 6.0);
+  float strata = sin(h * 48.0 + haze * 2.1) * cos(dir.x * 9.0 + dir.z * 6.6);
+  col += uGlow * uGlowAmt * (0.055 + 0.038 * strata) * exp(-abs(h - 0.08) * 12.0);
   col = mix(col, uHorizon * (0.71 + haze * 0.12), uClouds * 0.46);
   float d = dot(dir, uSun);
   col += uSunColor * uSunStrength * (smoothstep(0.99975, 0.99988, d) * 4.0 + pow(max(d, 0.0), 72.0) * 0.32);
@@ -52,6 +56,9 @@ export class Sky {
   readonly moon: THREE.Sprite;
   readonly water: THREE.Mesh;
   private skylineTarget = 1;
+  private readonly routeSky = new THREE.Color();
+  private readonly routeHaze = new THREE.Color();
+  private readonly routeBlend = new THREE.Color();
   private scratchColor = new THREE.Color();
   private mountainTarget = 0.3;
 
@@ -137,9 +144,12 @@ export class Sky {
     this.water.receiveShadow = false;
   }
 
-  setTargets(skyline: number, mountains: number): void {
+  setTargets(skyline: number, mountains: number, dominant: BiomeId, secondary: BiomeId, weight: number): void {
     this.skylineTarget = skyline;
     this.mountainTarget = mountains;
+    const a = ROUTE_ART[secondary], b = ROUTE_ART[dominant];
+    this.routeSky.setHex(a.sky).lerp(this.routeBlend.setHex(b.sky), weight);
+    this.routeHaze.setHex(a.haze).lerp(this.routeBlend.setHex(b.haze), weight);
   }
 
   /** Follow the camera and blend layer visibility. */
@@ -153,7 +163,10 @@ export class Sky {
     const u = this.skyMat.uniforms;
     const a = SKY_LIGHT[clock.from], b = SKY_LIGHT[clock.to];
     (u.uTop.value as THREE.Color).set(a.top).lerp(this.scratchColor.set(b.top), clock.blend);
-    (u.uHorizon.value as THREE.Color).copy(fogColor).multiplyScalar(1.6);
+    u.uTop.value.lerp(this.routeSky, (1 - clock.daylight) * 0.36);
+    u.uHorizon.value.copy(fogColor).lerp(this.routeSky, (1 - clock.daylight) * 0.22).multiplyScalar(1.48);
+    u.uGlow.value.copy(this.routeHaze);
+    this.mountainMat.color.copy(this.routeHaze).lerp(this.routeBlend.setRGB(0.86, 0.91, 0.98), 0.73 + clock.daylight * 0.23);
     u.uGlowAmt.value = (0.16 + this.skylineMat.opacity * 0.39) * (1 - clock.daylight);
     u.uClouds.value = clouds;
     const angle = (clock.hour - 6) * Math.PI / 12;

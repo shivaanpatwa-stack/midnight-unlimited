@@ -1,19 +1,20 @@
 @import './ui/Menus.css';
+@import './ui/LimitBreak.css';
 
 :root {
   color-scheme: dark;
-  --canvas: #0a090c;
-  --chrome: #110f13;
-  --surface: #1a171c;
-  --surface-hover: #252127;
+  --canvas: #0c0d11;
+  --chrome: #12141a;
+  --surface: #191c23;
+  --surface-hover: #242833;
   --ink: #f5f2f2;
   --muted: #b6adb4;
   --dim: #938a94;
-  --line: #373139;
-  --line-strong: #5b515d;
-  --accent: #a42b43;
-  --accent-hover: #be3653;
-  --accent-bright: #ec6580;
+  --line: #353947;
+  --line-strong: #575c6a;
+  --accent: #a5213e;
+  --accent-hover: #bc2a49;
+  --accent-bright: #ff6b86;
   --accent-soft: #ff9aab;
   --accent-wash: #41212c;
   --ice: #a6d9f3;

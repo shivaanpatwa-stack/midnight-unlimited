@@ -11,7 +11,13 @@ import { STUDIO_PRESETS, type CustomizationConfig, type PerformanceUpgrades, typ
 import type { BiomeId } from '../world/Biomes';
 import { GarageStudio, type GarageTab } from './GarageStudio';
 import { careerScreen, dealerCars, dealership, difficultyHelp, handlingHelp, home, modes, settings, type CareerView, type DealerFilter } from './MenuScreens';
-import { button, cr, download, icon, iconButton, km, num, range, time } from './Presentation';
+import { button, cr, download, icon, iconButton, km, num, time, toggle } from './Presentation';
+
+import { disabledResults } from './IntegrityHud';
+import type { CinematicIntro } from './CinematicIntro';
+import { photoControls, PHOTO_PRESETS } from './PhotoControls';
+import { INSPECTIONS, studioControls, studioHotspot, type InspectionId } from './StudioControls';
+import { STUDIO_LIGHTING_NAMES, type StudioLightingId } from '../game/StudioLighting';
 
 const TABS = ['Drive', 'Modes', 'Career', 'Garage', 'Dealership', 'Settings'] as const;
 type Tab = typeof TABS[number];
@@ -30,6 +36,10 @@ export class Menus {
   private readonly veil = document.createElement('div');
   private readonly confirmation = document.createElement('dialog');
   private readonly garage: GarageStudio;
+  private readonly intro: CinematicIntro;
+  private studioLighting: StudioLightingId = 'dark';
+  private hotspot: HTMLElement | null = null;
+  private inspection: InspectionId | null = null;
   private tab: Tab = 'Drive';
   private returnTab: Tab = 'Drive';
   private careerTab: CareerView = 'overview';
@@ -58,7 +68,8 @@ export class Menus {
   private musicOpen = false;
   private musicSignature = '';
 
-  constructor(engine: MidnightEngine, parent: HTMLElement) {
+  constructor(engine: MidnightEngine, parent: HTMLElement, intro: CinematicIntro) {
+    this.intro = intro;
     this.engine = engine;
     this.garage = new GarageStudio(engine);
     this.shell.className = 'menu-shell';
@@ -99,6 +110,7 @@ export class Menus {
       if (state === 'paused' || state === 'photo' || state === 'results') this.overlay.querySelector<HTMLButtonElement>('button.primary')?.focus();
     });
     engine.onFrame((dt) => {
+      if (this.tab === 'Garage' && engine.state === 'menu') this.placeHotspot();
       this.musicTick += dt;
       if (this.musicTick < 0.24) return;
       this.musicTick = 0;
@@ -222,10 +234,15 @@ export class Menus {
         defaultTraffic: save.settings.trafficDensity, difficulty: this.modeDifficulty, defaultDifficulty: save.settings.aiDifficulty,
         track: this.track, seriesDivision: this.seriesDivision, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
       }); break;
-      case 'Garage': content = this.garage.render(); break;
+      case 'Garage':
+        content = this.garage.render() + studioControls(this.studioLighting, this.inspection)
+          + studioHotspot(this.inspection ?? this.defaultInspection());
+        break;
       case 'Dealership': content = dealership(g, showroomCars, this.dealerIndex, this.compare, this.dealerFilter); break;
       case 'Career': content = careerScreen(g, this.careerTab); break;
-      case 'Settings': content = `<section class="wide-panel"><header class="section-heading"><h1>Settings</h1></header>${settings(g, false)}</section>`; break;
+      case 'Settings': content = `<section class="wide-panel"><header class="section-heading"><h1>Settings</h1></header>${settings(g, false)}<section class="intro-settings"><h2>Opening cinematic</h2>
+        ${toggle('Play intro on startup', 'enabled', this.intro.enabled, 'intro')}
+        ${button('Replay intro ' + icon('play'), 'replay-intro', false, this.reducedMotion())}</section></section>`; break;
     }
     this.shell.dataset.page = this.tab;
     this.viewport.dataset.page = this.tab;
@@ -236,6 +253,7 @@ export class Menus {
     </header>
     <main class="menu-content ${stage ? 'stage-content' : 'wide-content'}">${content}</main>
     ${stage ? `<footer class="stage-footer"><div class="stage-context">${this.tab === 'Drive' ? `<span><b>Quick drive</b><small>Endless Drive</small></span><button ${upcoming ? `data-act="challenge:${upcoming.id}"` : 'data-tab="Modes"'}>${icon('flag')} ${upcoming ? `Next · ${upcoming.name}` : 'Browse events'} ${icon('chevron')}</button>` : `<span><b>${this.tab === 'Garage' ? car.name : dealerCar?.name ?? 'Collection'}</b><small>${this.tab === 'Garage' ? `${this.garage.tab} view` : 'Showroom view'}</small></span>`}</div>${this.viewControls()}</footer>` : ''}`;
+    this.hotspot = this.shell.querySelector<HTMLElement>('.studio-hotspot');
     this.shell.querySelector('.menu-content')!.scrollTop = scroll;
     const panel = this.shell.querySelector('.stage-panel');
     if (panel) panel.scrollTop = panelScroll;
@@ -250,7 +268,8 @@ export class Menus {
         if (item.right > rail.right) modeList.scrollLeft += item.right - rail.right;
       }
     }
-    const view = this.tab === 'Drive' ? 'home' : this.tab === 'Garage' ? this.garageView() : this.tab === 'Dealership' ? 'dealer' : 'hidden';
+    const view = this.tab === 'Drive' ? 'home' : this.tab === 'Garage' ? this.inspection ? INSPECTIONS[this.inspection][2] : this.garageView() : this.tab === 'Dealership' ? 'dealer' : 'hidden';
+    g.setShowroomLighting(this.tab === 'Garage' ? this.studioLighting : 'dark');
     g.setShowroomView(view);
     if (stage) g.previewVehicle(this.tab === 'Dealership' ? dealerCar?.id ?? car.id : car.id);
     if (this.tab === 'Garage') this.garage.preview();
@@ -260,6 +279,23 @@ export class Menus {
 
   private garageView(): ShowroomView {
     return this.garage.tab === 'Body' || this.garage.tab === 'Aero' ? this.bodyView : VIEWS[this.garage.tab];
+  }
+
+  private defaultInspection(): InspectionId {
+    if (this.garage.tab === 'Lights') return 'lights';
+    if (this.garage.tab === 'Wheels') return 'wheels';
+    if (this.garage.tab === 'Body' || this.garage.tab === 'Aero') return this.bodyView;
+    return 'paint';
+  }
+
+  private placeHotspot(): void {
+    const pin = this.hotspot;
+    if (!pin) return;
+    const point = this.engine.getShowroomHotspot();
+    if (pin.hidden !== !point.visible) pin.hidden = !point.visible;
+    if (!point.visible) return;
+    const position = `translate(${Math.round(point.x * innerWidth)}px, ${Math.round(point.y * innerHeight)}px)`;
+    if (pin.style.transform !== position) pin.style.transform = position;
   }
 
   private viewControls(): string {
@@ -282,21 +318,23 @@ export class Menus {
   }
 
   private renderPhoto(): void {
-    this.overlay.innerHTML = `<section class="photo-panel" aria-label="Photo Mode"><div class="photo-heading"><h1>Photo Mode</h1>${iconButton('Hide photo controls', 'hide-photo', 'minus')}</div>
-      <div class="photo-sliders">${range('Orbit', 'angle', 138, -180, 180, 1, 'photo', '°')}${range('Height', 'elevation', 15, 3, 65, 1, 'photo', '°')}${range('Distance', 'distance', 7, 3.6, 22, 0.2, 'photo', ' m')}${range('Lens', 'fov', 42, 25, 75, 1, 'photo', '°')}</div>
-      <div class="photo-actions">${button(`Save PNG ${icon('camera')}`, 'capture', true)}${button('Back', 'close-photo')}</div></section>
-      <div class="photo-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-      <button class="button photo-restore" data-act="hide-photo" hidden>Show photo controls</button>`;
+    this.overlay.innerHTML = photoControls(this.engine.getPhoto());
   }
 
   private renderResults(): void {
+    const disabled = this.engine.getVehicleDisabledResult?.();
+    if (disabled) {
+      this.overlay.replaceChildren(disabledResults(disabled));
+      this.reveal(this.overlay.firstElementChild);
+      return;
+    }
     const r = this.engine.getResult();
     if (!r) return;
     const progression = r.promotion ? `<p class="result-record">${icon('trophy')} Promoted to ${r.promotion}</p>` : '';
     if (r.details) {
       // v1.2 modes: a dedicated results screen per mode.
       const table = r.table ? `<table class="result-table"><thead><tr>${r.table.head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${r.table.rows.map((row, i) => `<tr${i === r.table!.highlight ? ' class="you"' : ''}>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
-      this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" aria-label="Run results">
+      this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" data-outcome="${r.success ? 'success' : 'complete'}" aria-label="Run results">
         <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${r.title ?? (r.success ? 'Target met' : 'Run ended')}</h1>
         <div class="stat-grid">${r.details.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
         ${table}${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
@@ -310,7 +348,7 @@ export class Menus {
     const runStat = r.mode === 'stunt' ? 'Airtime' : r.mode === 'drift' ? 'Banked drift' : 'Elapsed time';
     const rows = [['Distance', km(r.distance || r.progress)], ['Score', num(r.score)], [runStat, result], ['Top speed', `${num(r.topSpeedKmh)} km/h`]];
     if (r.mode === 'sprint') rows.unshift(['Position', `${r.place} / 4`]);
-    this.overlay.innerHTML = `<section class="result-panel" aria-label="Run results">
+    this.overlay.innerHTML = `<section class="result-panel" data-outcome="${r.success ? 'success' : 'complete'}" aria-label="Run results">
       <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${title}</h1>
       <div class="stat-grid">${rows.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
       ${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
@@ -367,6 +405,7 @@ export class Menus {
     }
     this.engine.input.cancelCapture();
     this.garage.stopContinuousEdit();
+    if (this.tab !== tab) this.inspection = null;
     this.tab = tab;
     this.refresh(`nav [data-tab="${tab}"]`);
   }
@@ -418,6 +457,7 @@ export class Menus {
     if (d.garageTab) {
       this.garage.stopContinuousEdit();
       this.garage.tab = d.garageTab as GarageTab;
+      this.inspection = null;
       this.bodyView = 'body';
       this.refresh(`[data-garage-tab="${d.garageTab}"]`);
       this.reveal(this.shell.querySelector('.part-options'));
@@ -466,6 +506,23 @@ export class Menus {
       case 'zoom-in': g.orbitShowroom(0, 0, -0.6); break;
       case 'zoom-out': g.orbitShowroom(0, 0, 0.6); break;
       case 'reset-view': g.resetShowroomView(); break;
+      case 'inspect':
+        if (Object.hasOwn(INSPECTIONS, value)) {
+          this.inspection = value as InspectionId;
+          this.refresh(target);
+          g.resetShowroomView();
+        }
+        break;
+      case 'hotspot': {
+        const details = control.parentElement!.querySelector<HTMLElement>('#studio-inspection')!;
+        details.hidden = !details.hidden;
+        control.setAttribute('aria-expanded', String(!details.hidden));
+        break;
+      }
+      case 'replay-intro':
+        this.setTab('Drive');
+        this.intro.play(false);
+        break;
       case 'reset-dealer':
         this.dealerFilter = { className: '', ownership: 'all', sort: 'catalog' };
         this.dealerIndex = 0;
@@ -526,9 +583,17 @@ export class Menus {
       case 'resume': g.resume(); break;
       case 'restart': g.restart(); break;
       case 'menu': this.returnTab = 'Garage'; g.toMenu(); break;
+      case 'menu-home': this.returnTab = 'Drive'; g.toMenu(); break;
       case 'end-run': g.finishRun(); break;
       case 'photo': g.openPhoto(); break;
       case 'close-photo': g.closePhoto(); break;
+      case 'photo-preset':
+        if (Object.hasOwn(PHOTO_PRESETS, value)) {
+          g.updatePhoto(PHOTO_PRESETS[value as keyof typeof PHOTO_PRESETS]);
+          this.renderPhoto();
+          this.focus(target);
+        }
+        break;
       case 'hide-photo': {
         this.photoHidden = !this.photoHidden;
         this.overlay.querySelector<HTMLElement>('.photo-panel')!.hidden = this.photoHidden;
@@ -583,6 +648,23 @@ export class Menus {
     const input = event.target as HTMLInputElement;
     const d = input.dataset;
     const g = this.engine;
+    if (d.intro === 'enabled') this.intro.enabled = input.checked;
+    if (d.photoAspect && ['sensor', 'wide', 'square'].includes(input.value)) {
+      const aspect = input.value as ReturnType<MidnightEngine['getPhoto']>['aspect'];
+      g.updatePhoto({ aspect });
+      this.overlay.querySelector<HTMLElement>('.photo-matte')!.dataset.aspect = aspect;
+    }
+    if (d.studioPreset && Object.hasOwn(STUDIO_LIGHTING_NAMES, input.value)) {
+      this.studioLighting = input.value as StudioLightingId;
+      g.setShowroomLighting(this.studioLighting);
+    }
+    if (d.dealerModel) {
+      const index = dealerCars(g, this.dealerFilter).findIndex((car) => car.id === input.value);
+      if (index >= 0) {
+        this.dealerIndex = index;
+        this.refresh('[data-dealer-model]');
+      }
+    }
     if (d.dealer === 'sort' || d.dealer === 'ownership' || d.dealer === 'className') {
       this.dealerFilter[d.dealer] = input.value;
       this.dealerIndex = 0;
@@ -616,8 +698,8 @@ export class Menus {
       this.refresh('[data-garage="car"]');
     }
     if (d.part) {
-      if (d.part === 'hood' || d.part === 'splitter') this.bodyView = 'front';
-      if (d.part === 'diffuser' || d.part === 'exhaust' || d.part === 'spoiler') this.bodyView = 'body';
+      if (d.part === 'hood' || d.part === 'splitter') { this.bodyView = 'front'; this.inspection = null; }
+      if (d.part === 'diffuser' || d.part === 'exhaust' || d.part === 'spoiler') { this.bodyView = 'body'; this.inspection = null; }
       if (input.type === 'range' || input.type === 'color') {
         this.onInput(event);
         this.garage.stopContinuousEdit();

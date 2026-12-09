@@ -29,9 +29,9 @@ const trafficOptions = Object.entries(TRAFFIC_DENSITIES).map(([key, { label, sca
 export function home(engine: MidnightEngine): string {
   const car = engine.getVehicles().find(({ id }) => id === engine.getVehicleId())!;
   return `<section class="home-hero">
-    <h1>MIDNIGHT<span><i aria-hidden="true"></i>UNLIMITED</span></h1>
-    <p>Own the road after dark.</p>
-    <div class="home-actions">${button(`Drive now ${icon('drive')}`, 'quick-drive', true)}<button class="button" data-tab="Modes">Choose mode ${icon('grid')}</button></div>
+    <p class="release-label">Midnight Unlimited · v1.3</p>
+    <h1>LIMIT<span><i aria-hidden="true"></i>BREAK</span></h1>
+    <div class="home-actions">${button(`Drive now ${icon('drive')}`, 'quick-drive', true)}<button class="button" data-tab="Modes">Browse events ${icon('grid')}</button></div>
   </section>
   <div class="home-model"><span class="micro">Active vehicle</span><strong>${car.name}</strong><span>${CLASS_NAMES[car.archetype]} class</span></div>`;
 }
@@ -166,7 +166,8 @@ export function dealership(g: MidnightEngine, cars: VehicleDef[], index: number,
   const all = g.getVehicles();
   const car = cars[index];
   const career = g.getSave().career;
-  const controls = `<header class="dealer-heading"><h1>Dealership</h1><span class="micro">${career.owned.length} / ${all.length} collected</span></header>
+  const controls = `<header class="dealer-heading"><h1>Dealership</h1><div class="dealer-collection"><span class="micro">${career.owned.length} / ${all.length} collected</span>
+    <progress value="${career.owned.length}" max="${all.length}" aria-label="Collection progress"></progress></div></header>
     <div class="dealer-filters">${select('Class', 'className', filters.className, [['', 'All classes'], ...[...new Set(all.map((model) => model.archetype))]
       .map((id): [string, string] => [id, CLASS_NAMES[id]])], 'dealer')}
     ${select('Ownership', 'ownership', filters.ownership, [['all', 'All cars'], ['owned', 'Owned'], ['unowned', 'Unowned']], 'dealer')}
@@ -183,6 +184,7 @@ export function dealership(g: MidnightEngine, cars: VehicleDef[], index: number,
   const action = selected ? 'Equipped' : owned ? 'Equip car' : !open ? 'Locked' : affordable ? 'Buy car' : 'Insufficient credits';
   return `<section class="stage-panel dealer-panel">
     ${controls}
+    <div class="dealer-picker">${select('Model', 'model', car.id, cars.map((model) => [model.id, model.name]), 'dealer-model')}</div>
     <div class="dealer-index"><span class="micro">${CLASS_NAMES[car.archetype]} / ${String(index + 1).padStart(2, '0')} of ${String(cars.length).padStart(2, '0')}</span><div>${iconButton('Previous car', 'prev-car', 'left')}${iconButton('Next car', 'next-car', 'chevron')}</div></div>
     <h2 class="vehicle-title">${car.name}</h2><p class="vehicle-description">${car.description}</p>
     <div class="dealer-specs">${[...specifications(stats), ['Drive', car.drivetrain]].map(([label, value]) => `<div><span class="micro">${label}</span><strong>${value}</strong></div>`).join('')}</div>

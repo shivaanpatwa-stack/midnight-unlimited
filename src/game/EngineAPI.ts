@@ -1,5 +1,8 @@
 import type { MusicAction, MusicStatus } from '../audio/Music';
 import type { AiDifficulty } from '../core/Settings';
+import type { PhotoFinish } from '../core/PhotoFinish';
+import type { VehicleDisabledResult, VehicleIntegritySnapshot } from './IntegrityPresentation';
+import type { StudioLightingId } from './StudioLighting';
 /**
  * THE public contract between the engine (Phase 1) and game layer / UI
  * (Phase 2). Phase 2 code should only talk to the engine through this
@@ -95,14 +98,14 @@ export interface DebugInfo {
   origin: { x: number; y: number; z: number };
 }
 
-export interface PhotoSettings {
+export interface PhotoSettings extends PhotoFinish {
   angle: number;
   elevation: number;
   distance: number;
   fov: number;
 }
 
-export type ShowroomView = 'home' | 'paint' | 'wheels' | 'body' | 'front' | 'graphics' | 'lights' | 'tuning' | 'dealer' | 'hidden';
+export type ShowroomView = 'home' | 'paint' | 'wheels' | 'body' | 'front' | 'graphics' | 'lights' | 'tuning' | 'dealer' | 'rear' | 'side' | 'threeQuarter' | 'hidden';
 
 export interface MidnightEngine {
   readonly events: EventBus;
@@ -129,6 +132,9 @@ export interface MidnightEngine {
   getVehicleId(): string;
   previewVehicle(id: string): void;
   setShowroomView(view: ShowroomView): void;
+  setShowroomLighting(id: StudioLightingId): void;
+  setShowroomIntro(active: boolean): void;
+  getShowroomHotspot(): Readonly<{ x: number; y: number; visible: boolean }>;
   /** Appearance preview is transient and only applies to the car in the showroom. */
   previewCustomization(config: CustomizationConfig): void;
   clearCustomizationPreview(): void;
@@ -153,6 +159,10 @@ export interface MidnightEngine {
   readonly isHudVisible: boolean;
   openPhoto(): void;
   closePhoto(): void;
+  getPhoto(): Readonly<PhotoSettings>;
+  /** Adapter points implemented by the integrity branch. Absence leaves the v1.3 HUD on its normal path. */
+  getVehicleIntegrity?(): Readonly<VehicleIntegritySnapshot> | undefined;
+  getVehicleDisabledResult?(): Readonly<VehicleDisabledResult> | undefined;
   updatePhoto(patch: Partial<PhotoSettings>): void;
   capturePhoto(): Promise<Blob>;
   onFrame(cb: (dt: number) => void): () => void;

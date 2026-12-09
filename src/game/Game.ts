@@ -14,6 +14,8 @@ import type { MusicAction, MusicStyle } from '../audio/Music';
 import * as THREE from 'three';
 import { EventBus, type GameStateId } from '../core/EventBus';
 import { Renderer } from '../core/Renderer';
+import { PHOTO_ASPECTS } from '../core/PhotoFinish';
+import type { StudioLightingId } from './StudioLighting';
 import { ASSIST_TUNING, GRAPHICS_PRESETS, TRAFFIC_DENSITIES, type GraphicsPreset, type QualityLevel, type UserSettings } from '../core/Settings';
 import { Rng, clamp, damp, lerp } from '../core/rng';
 import { InputManager, BINDINGS_VERSION, type DriveInput } from '../input/InputManager';
@@ -67,11 +69,14 @@ export class Game implements MidnightEngine {
   readonly scoring: Scoring;
   private readonly garage: GarageStage;
   private showroomView: ShowroomView = 'home';
+  private showroomIntro = false;
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private showroomVehicleId = '';
   private customizationPreviewId: string | null = null;
   private readonly photoCamera = new THREE.PerspectiveCamera(42, 1, 0.1, 2200);
-  private readonly photo: PhotoSettings = { angle: 138, elevation: 15, distance: 7, fov: 42 };
+  private readonly photo: PhotoSettings = {
+    angle: 138, elevation: 15, distance: 7, fov: 42, exposure: 0, contrast: 0, warmth: 0, vignette: 0, focus: 0, aspect: 'sensor',
+  };
   private readonly cameraTarget = new THREE.Vector3();
   private run = newRun('endless', null);
   private result: RunResult | null = null;
@@ -420,7 +425,7 @@ export class Game implements MidnightEngine {
   private syncSoundScene(): void {
     if (this._state === 'playing') this.audio.setScene('drive', this.runTrack());
     else if (this._state === 'paused' || this._state === 'photo') this.audio.setScene('quiet', this.runTrack());
-    else if (this._state === 'menu' && !['home', 'hidden'].includes(this.showroomView)) this.audio.setScene('garage', 'garage');
+    else if (this._state === 'menu' && (this.showroomIntro || !['home', 'hidden'].includes(this.showroomView))) this.audio.setScene('garage', 'garage');
     else this.audio.setScene('menu', 'menu');
   }
 
@@ -652,6 +657,20 @@ export class Game implements MidnightEngine {
     this.showroomView = view;
     if (view !== 'hidden') this.garage.setView(view);
     if (this._state === 'menu') this.syncSoundScene();
+  }
+
+  setShowroomLighting(id: StudioLightingId): void {
+    this.garage.setLighting(id);
+  }
+
+  setShowroomIntro(active: boolean): void {
+    this.showroomIntro = active;
+    this.garage.setIntro(active);
+    if (this._state === 'menu') this.syncSoundScene();
+  }
+
+  getShowroomHotspot(): ReturnType<GarageStage['getHotspot']> {
+    return this.garage.getHotspot();
   }
 
   previewCustomization(config: CustomizationConfig): void {
@@ -890,15 +909,15 @@ export class Game implements MidnightEngine {
 
   openPhoto(): void {
     if (this._state !== 'paused') return;
-    this.photo.angle = 138;
-    this.photo.elevation = 15;
-    this.photo.distance = 7;
-    this.photo.fov = 42;
     this.setState('photo');
   }
 
   closePhoto(): void {
     if (this._state === 'photo') this.setState('paused');
+  }
+
+  getPhoto(): Readonly<PhotoSettings> {
+    return this.photo;
   }
 
   updatePhoto(patch: Partial<PhotoSettings>): void {
@@ -909,7 +928,7 @@ export class Game implements MidnightEngine {
   capturePhoto(): Promise<Blob> {
     if (this._state !== 'photo') return Promise.reject(new Error('Open Photo Mode first.'));
     this.renderFrame(0, 0, 1);
-    return this.renderer.capture();
+    return this.renderer.capture(PHOTO_ASPECTS[this.photo.aspect]);
   }
 
   /** Persist remapped controls. */
@@ -1260,7 +1279,9 @@ export class Game implements MidnightEngine {
     // Ghost flicker after reset.
     v.root.visible = this._state === 'photo' || this.storage.data.settings.reducedMotion || this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
     v.root.updateMatrixWorld(true);
-    if (dt > 0) this.effects.updateCar(dt, v, p, o, this.wetness);
+    const st = this.storage.data.settings;
+    const reducedMotion = st.reducedMotion || this.reduceMotion.matches;
+    if (dt > 0) this.effects.updateCar(dt, v, p, o, this.wetness, reducedMotion || !st.speedEffects);
 
     // ---- traffic ----
     this.traffic.render(alpha, o, dtReal);
@@ -1279,7 +1300,7 @@ export class Game implements MidnightEngine {
     fogCol.lerp(this.tmpColor.set(0x7c889e), this.mist * 0.36);
     this.fog.density = b.fogDensity * (1 + this.mist * 1.55) * (1 - this.tunnelBlend * 0.4);
     this.hemi.intensity = this.clock.fill * (1 - this.clouds * 0.25) * b.ambient * (1 - this.tunnelBlend * 0.5);
-    this.sky.setTargets(lerp(db.skyline, da.skyline, b.weight), lerp(db.mountains, da.mountains, b.weight));
+    this.sky.setTargets(lerp(db.skyline, da.skyline, b.weight), lerp(db.mountains, da.mountains, b.weight), b.dominant, b.secondary, b.weight);
     // Eye adaptation: briefly brighter leaving a tunnel, briefly darker entering one.
     this.eyeAdapt += (this.tunnelBlend - this.eyeAdapt) * damp(0.9, Math.max(dtReal, 0.001));
     this.renderer.renderer.toneMappingExposure = 1.05 + this.tunnelBlend * 0.1 + clamp(this.eyeAdapt - this.tunnelBlend, -0.3, 0.6) * 0.45;
@@ -1304,7 +1325,7 @@ export class Game implements MidnightEngine {
     this.passLight.position.set(cr.x, cr.y + (this.inTunnel ? 6 : 8), cr.z);
     const fyaw = this.renderYaw;
     this.carFill.position.set(cr.x - Math.sin(fyaw) * 4.5, cr.y + 3.2, cr.z - Math.cos(fyaw) * 4.5);
-    this.carFill.intensity = this._state === 'photo' ? 3 : 4.5 * (1 - this.tunnelBlend * 0.5);
+    this.carFill.intensity = 4.5 * (1 - this.tunnelBlend * 0.5);
 
     // Water plane for coastal sections.
     const water = Math.max(b.waterLeft, b.waterRight);
@@ -1315,6 +1336,8 @@ export class Game implements MidnightEngine {
 
     // ---- camera ----
     const def = getVehicleDef(this.vehicleId);
+    this.rig.reducedMotion = reducedMotion;
+    this.rig.shakeAmount = reducedMotion ? 0 : st.cameraShake;
     this.rig.update(Math.max(dtReal, 0.0001), {
       position: v.root.position,
       yaw: this.renderYaw,
@@ -1339,20 +1362,22 @@ export class Game implements MidnightEngine {
       const radius = this.photo.distance;
       camera.position.set(cr.x + Math.sin(angle) * Math.cos(rise) * radius, cr.y + 0.7 + Math.sin(rise) * radius, cr.z + Math.cos(angle) * Math.cos(rise) * radius);
       camera.lookAt(this.cameraTarget.set(cr.x, cr.y + 0.73, cr.z));
+      this.carFill.position.lerpVectors(cr, camera.position, 0.42);
+      this.carFill.position.y += 2.4;
+      this.carFill.intensity = 18;
       if (camera.fov !== this.photo.fov) {
         camera.fov = this.photo.fov;
         camera.updateProjectionMatrix();
       }
     }
-    this.scene.environmentIntensity = this.storage.data.settings.reflections ? 0.76 : 0;
+    this.scene.environmentIntensity = st.reflections ? 0.76 : 0;
     this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.clouds, this.clock);
     this.mats.setAtmosphere(this.clock.daylight, this.snowIntensity);
-    const st = this.storage.data.settings;
-    const calm = this.rig.reducedMotion || this._state === 'photo';
+    const calm = reducedMotion || this._state === 'photo';
     this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, calm, st.speedEffects, this.snowIntensity * (1 - this.tunnelBlend));
     this.nitroBlur += ((p.nitroActive ? 1 : 0) - this.nitroBlur) * damp(3, Math.max(dtReal, 0.001));
     this.renderer.setMotionBlur(st.motionBlur && !calm && this._state === 'playing' ? clamp((p.speed - 28) / 50, 0, 1) ** 1.5 * 0.032 + this.nitroBlur * 0.014 : 0);
-    this.renderer.setBloomStrength(0.28 + (p.nitroActive ? 0.05 : 0) + this.tunnelBlend * 0.03);
+    this.renderer.setBloomStrength(calm && this._state !== 'photo' ? 0.19 : 0.26 + this.nitroBlur * 0.05 + this.tunnelBlend * 0.03);
 
     // ---- audio ----
     this.audio.update({
@@ -1364,7 +1389,7 @@ export class Game implements MidnightEngine {
       airborne: !p.onGround, rain: this.rainIntensity, tunnel: this.tunnelBlend, snow: this.snowIntensity,
     });
 
-    this.renderer.render(this.scene, camera);
+    this.renderer.render(this.scene, camera, this._state === 'photo' ? this.photo : undefined);
 
     this.saveTimer += dtReal;
     if (this.saveTimer > 10 && this._state === 'playing') {

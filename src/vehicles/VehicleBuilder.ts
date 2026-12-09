@@ -1,3 +1,6 @@
+import { IntegritySmoke } from '../effects/IntegrityAppearance';
+import type { VehicleIntegritySnapshot } from '../game/IntegrityPresentation';
+import { applyPaintFinish, brushedMetalTexture, rubberTreadTexture } from './SurfaceFinishes';
 /**
  * Procedural vehicles. The body and greenhouse come from BodyGen (smooth lofted
  * surfaces with real wheel arches); lights, grilles and vents are projected onto
@@ -272,6 +275,10 @@ export class VehicleVisual {
   private graphicColor = { value: new THREE.Color() };
   private flakeUniform = { value: 1 };
   private headColor = new THREE.Color();
+  private lampLevel = -1;
+  private glowDamage = 1;
+  private readonly cosmeticWear = { value: new THREE.Vector3() };
+  private integritySmoke: IntegritySmoke | undefined;
 
   constructor(shape: BodyShape, shadows: boolean) {
     this.shape = shape;
@@ -281,7 +288,9 @@ export class VehicleVisual {
     this.root.add(this.body);
 
     // ---- materials ----
-    this.paint = new THREE.MeshPhysicalMaterial({ color: 0x2255ff, metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.8 });
+    this.paint = new THREE.MeshPhysicalMaterial({ color: 0x2255ff, metalness: 0.6, roughness: 0.36, clearcoat: 0.86, clearcoatRoughness: 0.15, envMapIntensity: 1.34 });
+    this.paint.iridescenceIOR = 1.43;
+    this.paint.iridescenceThicknessRange = [140, 330];
     const seams = s.seams;
     this.paint.onBeforeCompile = (shader) => {
       shader.uniforms.uLivery = this.liveryUniform;
@@ -290,6 +299,7 @@ export class VehicleVisual {
       shader.uniforms.uBadge = { value: decals() };
       shader.uniforms.uBelt = { value: b.beltH };
       shader.uniforms.uFlake = this.flakeUniform;
+      shader.uniforms.uCosmeticWear = this.cosmeticWear;
       shader.uniforms.uSeams = { value: new THREE.Vector4(seams.doorF, seams.doorM, seams.doorR, seams.hood) };
       shader.uniforms.uSeams2 = { value: new THREE.Vector4(seams.trunk, b.clearance + 0.1, b.width * 0.36, s.L2) };
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPanel; varying vec3 vLocalNormal;')
@@ -298,7 +308,7 @@ export class VehicleVisual {
         varying vec3 vPanel; varying vec3 vLocalNormal;
         uniform float uLivery; uniform float uDecal; uniform float uBelt; uniform float uFlake;
         uniform vec4 uSeams; uniform vec4 uSeams2;
-        uniform vec3 uGraphic; uniform sampler2D uBadge;
+        uniform vec3 uGraphic; uniform sampler2D uBadge; uniform vec3 uCosmeticWear;
         float seamLine(float d) { float w = fwidth(d) * 1.2 + 0.0025; return 1.0 - smoothstep(w * 0.5, w, abs(d)); }
         float hash3(vec3 p) { return fract(sin(dot(floor(p), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -331,21 +341,34 @@ export class VehicleVisual {
           float boot = topFace * step(vPanel.z, uSeams2.x + 0.01) * max(seamLine(vPanel.z - uSeams2.x), seamLine(abs(vPanel.x) - uSeams2.z) * step(-uSeams2.w + 0.2, vPanel.z));
           // Door handle recess.
           float handle = side * step(abs(vPanel.z - (uSeams.z + 0.2)), 0.07) * step(abs(vPanel.y - (uBelt - 0.09)), 0.012);
-          diffuseColor.rgb *= 1.0 - 0.85 * max(max(gap, max(hood, boot)), handle * 0.8);`)
+          diffuseColor.rgb *= 1.0 - 0.65 * max(max(gap, max(hood, boot)), handle * 0.8);
+          if (uCosmeticWear.z > 0.01) {
+            vec2 impact = vec2(vPanel.y - (uBelt - 0.19), vPanel.z - uCosmeticWear.y * uSeams2.w * 0.65);
+            float impactMask = 1.0 - smoothstep(0.28, 1.0, length(impact / vec2(0.28, 0.57)));
+            impactMask *= step(0.1, vPanel.x * uCosmeticWear.x);
+            float scratches = pow(0.5 + 0.5 * sin(impact.x * 145.0 + impact.y * 26.0), 24.0);
+            float dent = smoothstep(-0.38, 0.39, impact.y + impact.x * 0.82);
+            diffuseColor.rgb *= 1.0 - impactMask * uCosmeticWear.z * 0.39 * dent;
+            diffuseColor.rgb += vec3(0.105, 0.098, 0.09) * scratches * impactMask * uCosmeticWear.z;
+          }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor + uFlake * (hash3(vPanel * 1400.0) - 0.5) * 0.06, 0.02, 1.0);`);
+          if (uFlake > 0.0) {
+            vec3 footprint = fwidth(vPanel) * 510.0;
+            float flakeAA = 1.0 - smoothstep(0.62, 1.55, max(footprint.x, max(footprint.y, footprint.z)));
+            roughnessFactor = clamp(roughnessFactor + uFlake * flakeAA * (hash3(vPanel * 510.0) - 0.5) * 0.095, 0.02, 1.0);
+          }`);
     };
-    this.secondary = new THREE.MeshPhysicalMaterial({ color: 0x111111, metalness: 0.25, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.2 });
+    this.secondary = new THREE.MeshPhysicalMaterial({ color: 0x111111, metalness: 0.34, roughness: 0.41, clearcoat: 0.58, clearcoatRoughness: 0.18, envMapIntensity: 1.15 });
     const weave = carbonTexture();
     weave.repeat.set(9, 9);
     this.secondary.map = weave;
-    this.glass = new THREE.MeshPhysicalMaterial({ color: 0x0a0d14, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.8, envMapIntensity: 2.4, specularIntensity: 1 });
+    this.glass = new THREE.MeshPhysicalMaterial({ color: 0x0a0d14, metalness: 0, roughness: 0.14, transparent: true, opacity: 0.8, envMapIntensity: 1.85, specularIntensity: 0.9, clearcoat: 0.38, clearcoatRoughness: 0.13 });
     this.tailMat = new THREE.MeshBasicMaterial({ map: taillightTexture(b.taillights), transparent: true, alphaTest: 0.3 });
-    this.rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.92, roughness: 0.22, envMapIntensity: 1.6, side: THREE.DoubleSide });
+    this.rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.86, roughness: 0.34, envMapIntensity: 1.34, side: THREE.DoubleSide });
     const trim = new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.45, metalness: 0.2 });
     const well = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.95 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce4, metalness: 1, roughness: 0.12, envMapIntensity: 2 });
-    const carbon = new THREE.MeshPhysicalMaterial({ color: 0x2a2b30, map: weave, metalness: 0.3, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 });
+    const carbon = new THREE.MeshPhysicalMaterial({ color: 0x2a2b30, map: weave, metalness: 0.35, roughness: 0.41, clearcoat: 0.65, clearcoatRoughness: 0.18 });
     const interior = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.85, side: THREE.BackSide });
     const seatMat = new THREE.MeshStandardMaterial({ color: 0x1b1c21, roughness: 0.9 });
 
@@ -595,7 +618,7 @@ export class VehicleVisual {
 
     // Exhaust tips: polished outer pipe and a dark inner.
     this.exhausts = lay.exhausts;
-    const tipMat = this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.25, side: THREE.DoubleSide });
+    const tipMat = this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 0.88, roughness: 0.44, roughnessMap: brushedMetalTexture(), side: THREE.DoubleSide });
     const sootMat = new THREE.MeshBasicMaterial({ color: 0x060606 });
     const big = b.exhaust === 'center' || b.exhaust === 'quad' ? 0.042 : 0.05;
     for (const p of this.exhausts) {
@@ -636,8 +659,8 @@ export class VehicleVisual {
     this.root.add(this.underglow);
 
     // ---- wheels (on the root: unsprung) ----
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.88, metalness: 0 });
-    const discMat = new THREE.MeshStandardMaterial({ color: 0x8a8d94, metalness: 0.9, roughness: 0.42 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x151619, roughness: 0.91, bumpMap: rubberTreadTexture(), bumpScale: 0.012, metalness: 0 });
+    const discMat = new THREE.MeshStandardMaterial({ color: 0xa2a5ab, metalness: 0.87, roughness: 0.53, roughnessMap: brushedMetalTexture() });
     const hatMat = new THREE.MeshStandardMaterial({ color: 0x2a2b30, metalness: 0.6, roughness: 0.5 });
     const caliperMat = new THREE.MeshPhysicalMaterial({ color: st.caliper ?? 0xc0202a, roughness: 0.35, clearcoat: 1, metalness: 0.1 });
     const brakes = brakeGeometries(b.wheelRadius);
@@ -686,32 +709,14 @@ export class VehicleVisual {
     this.config = c;
     this.paint.color.set(c.primaryColor);
     this.secondary.color.set(c.secondaryColor);
-    switch (c.finish) {
-      case 'gloss':
-        Object.assign(this.paint, { metalness: 0.04, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 });
-        this.flakeUniform.value = 0;
-        break;
-      case 'metallic':
-        Object.assign(this.paint, { metalness: 0.72, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 0 });
-        this.flakeUniform.value = 1;
-        break;
-      case 'matte':
-        Object.assign(this.paint, { metalness: 0.12, roughness: 0.72, clearcoat: 0, clearcoatRoughness: 1, sheen: 0 });
-        this.flakeUniform.value = 0;
-        break;
-      case 'pearl':
-        Object.assign(this.paint, { metalness: 0.45, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 1, sheenRoughness: 0.4 });
-        this.paint.sheenColor.set(0xbfd8ff);
-        this.flakeUniform.value = 0.6;
-        break;
-    }
+    this.flakeUniform.value = applyPaintFinish(this.paint, c.finish);
     if (!prev || prev.finish !== c.finish) this.paint.needsUpdate = true;
     this.liveryUniform.value = LIVERIES.indexOf(c.livery);
     this.decalUniform.value = DECALS.indexOf(c.decal);
     this.graphicColor.value.set(c.secondaryColor);
     this.rimMat.color.set(c.wheelColor);
     this.headColor.set(c.headlightColor);
-    for (const m of this.headMats) m.color.copy(this.headColor).multiplyScalar(1.5);
+    for (const m of this.headMats) m.color.copy(this.headColor).multiplyScalar((this.lampLevel < 0 ? 1.15 : this.lampLevel) * this.glowDamage);
     this.glowHeadMat.color.set(c.headlightColor);
     this.headlightSpot.color.set(c.headlightColor);
     // Tint: darker and less see-through as tint rises; interior stays faintly visible.
@@ -802,11 +807,37 @@ export class VehicleVisual {
     this.headlightSpot.shadow?.map?.dispose();
   }
 
+  /** Appearance only. Call after pose update with render time. Passing undefined resets a reused car. */
+  setIntegrityAppearance(snapshot: Readonly<VehicleIntegritySnapshot> | undefined, time: number, reducedMotion: boolean): void {
+    const zone = snapshot?.lastImpact?.zone;
+    const wear = snapshot && zone ? THREE.MathUtils.clamp((100 - snapshot.integrity) / 65, 0, 1) : 0;
+    this.cosmeticWear.value.set(zone?.endsWith('left') ? -1 : 1, zone?.startsWith('rear') ? -1 : 1, wear);
+    const damage = snapshot?.disabled ? 0.14 : snapshot?.severity === 'critical' ? 0.54 : 1;
+    if (damage !== this.glowDamage) {
+      this.glowDamage = damage;
+      const headlightsOn = this.lampLevel > 1;
+      this.lampLevel = -1;
+      this.setLights(0, headlightsOn);
+    }
+    if (snapshot && snapshot.smokeIntensity > 0.01 && !this.integritySmoke) {
+      this.integritySmoke = new IntegritySmoke();
+      this.body.add(this.integritySmoke.root);
+    }
+    if (snapshot) this.integritySmoke?.update(snapshot, this.shape.length * 0.31, this.shape.hoodH, time, reducedMotion);
+    else if (this.integritySmoke) this.integritySmoke.root.visible = false;
+  }
+
   setLights(brake: number, headlightsOn = true): void {
-    const k = 1.15 + brake * 2.4;
+    const k = (1.15 + brake * 2.4) * this.glowDamage;
     this.tailMat.color.setRGB(k, k, k);
-    this.glowTailMat.opacity = 0.3 + brake * 0.45;
-    this.headlightSpot.visible = headlightsOn;
+    this.glowTailMat.opacity = (0.3 + brake * 0.45) * this.glowDamage;
+    const level = headlightsOn ? 1.6 : 0.94;
+    if (level !== this.lampLevel) {
+      this.lampLevel = level;
+      for (const material of this.headMats) material.color.copy(this.headColor).multiplyScalar(level * this.glowDamage);
+      this.glowHeadMat.opacity = headlightsOn ? 0.27 * this.glowDamage : 0;
+      this.headlightSpot.visible = headlightsOn && this.glowDamage > 0.2;
+    }
   }
 
   setUnderglowPulse(t: number): void {

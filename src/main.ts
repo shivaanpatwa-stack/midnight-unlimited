@@ -4,6 +4,8 @@ import { initPhysics } from './physics/PhysicsWorld';
 import { Game } from './game/Game';
 import { Hud } from './ui/Hud';
 import { Menus } from './ui/Menus';
+import { CinematicIntro } from './ui/CinematicIntro';
+import { introPreference } from './persistence/Storage';
 
 async function boot(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -14,13 +16,15 @@ async function boot(): Promise<void> {
     status.textContent = 'Preparing showroom';
     const game = new Game(app);
     new Hud(game, app);
-    new Menus(game, app);
+    const intro = new CinematicIntro(game, app, introPreference);
+    new Menus(game, app, intro);
     game.toMenu();
     game.start();
     requestAnimationFrame(() => {
       loading.classList.add('done');
       app.classList.add('game-ready');
       loading.inert = true;
+      intro.play();
       window.setTimeout(() => loading.remove(), 470);
     });
   } catch (e) {
