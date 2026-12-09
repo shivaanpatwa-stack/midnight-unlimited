@@ -40,6 +40,15 @@ export interface ModeContext {
   readonly impact: number;
   /** Hold the throttle closed for this many seconds (drag jump start). */
   hold: number;
+  /** v1.3: shared vehicle integrity (0..100). */
+  readonly integrity: number;
+  /** v1.3: true once the car reached 0 % integrity (the run is ending as a DNF / wreck). */
+  readonly disabled: boolean;
+  /** v1.3: integrity removed by collisions during the current step. */
+  readonly stepDamage: number;
+  /** v1.3: rule damage / repairs on the shared integrity (Survival stall drain, repair pickups). */
+  damage(amount: number): void;
+  repair(amount: number): number;
   end(success: boolean): void;
   popup(text: string, value: string, kind: 'good' | 'bad' | 'info'): void;
   sound(kind: 'good' | 'bad' | 'tick'): void;
@@ -132,7 +141,8 @@ export interface RaceRow { name: string; car: string; player: boolean; time: num
 
 /** Order: finished (by time), then by distance covered. */
 function standings(ctx: ModeContext, playerTime: number, playerFinished: boolean): RaceRow[] {
-  const rows: RaceRow[] = [{ name: 'You', car: getVehicleDef(ctx.vehicleId).name, player: true, time: playerTime, progress: ctx.player.roadS - ctx.startS, finished: playerFinished, out: 0 }];
+  // A disabled player is classified behind every car still running (DNF).
+  const rows: RaceRow[] = [{ name: 'You', car: getVehicleDef(ctx.vehicleId).name, player: true, time: playerTime, progress: ctx.player.roadS - ctx.startS, finished: playerFinished, out: ctx.disabled && !playerFinished ? 2 : 0 }];
   for (const a of ctx.traffic.agents) {
     if (!a.rival || !a.brain || !a.name) continue;
     rows.push({ name: a.name, car: getVehicleDef(a.carId).name, player: false, time: a.finishTime, progress: a.s - ctx.startS, finished: a.finished, out: a.eliminated ? 1 : 0 });
@@ -241,7 +251,7 @@ class CircuitRace implements ModeController {
     const winner = rows.find((r) => r.finished)?.time ?? 0;
     const t = CIRCUITS[this.track];
     return {
-      title: !this.finished ? 'Race abandoned' : pos === 0 ? 'Victory' : `Finished P${pos + 1}`,
+      title: !this.finished ? (ctx.disabled ? 'DNF · Vehicle disabled' : 'Race abandoned') : pos === 0 ? 'Victory' : `Finished P${pos + 1}`,
       details: [['Track', t.name], ['Position', `${pos + 1} / ${rows.length}`], ['Race time', this.finished ? fmtTime(this.finishTime) : 'DNF'], ['Best lap', Number.isFinite(this.best) ? fmtTime(this.best) : '—']],
       table: raceTable(rows, winner),
       record: Number.isFinite(this.best) ? { key: `circuit:${this.track}`, value: this.best, lower: true, text: `best lap ${fmtTime(this.best)}` } : undefined,
@@ -301,7 +311,7 @@ class SprintRace implements ModeController {
     const pos = rows.findIndex((r) => r.player);
     const winner = rows.find((r) => r.finished)?.time ?? 0;
     return {
-      title: !this.finished ? 'Race abandoned' : pos === 0 ? 'Victory' : `Finished P${pos + 1}`,
+      title: !this.finished ? (ctx.disabled ? 'DNF · Vehicle disabled' : 'Race abandoned') : pos === 0 ? 'Victory' : `Finished P${pos + 1}`,
       details: [['Position', `${pos + 1} / ${rows.length}`], ['Race time', this.finished ? fmtTime(this.finishTime) : 'DNF'], ['Distance', `${(this.r.distance / 1000).toFixed(1)} km`]],
       table: raceTable(rows, winner), credits: this.finished ? PLACE_CREDITS[pos] ?? 100 : 0, xp: this.finished ? PLACE_XP[pos] ?? 80 : 60, win: success && pos === 0,
     };
@@ -368,14 +378,17 @@ class Elimination implements ModeController {
       fill: clamp(this.timer / this.interval, 0, 1), position: `P${this.place} / ${left}`,
     };
   }
+  private isOut(ctx: ModeContext): boolean {
+    return this.playerOut || ctx.disabled;
+  }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const total = this.out.length + ctx.traffic.racers().length + 1;
-    const pos = this.playerOut ? ctx.traffic.racers().length + 1 : success ? 1 : this.place;
+    const pos = this.isOut(ctx) ? ctx.traffic.racers().length + 1 : success ? 1 : this.place;
     const rows: string[][] = [];
     const names = this.order(ctx);
-    names.forEach((n, i) => rows.push([String(i + 1), n, i === 0 && success ? 'Winner' : this.out.includes(n) ? 'Eliminated' : n === 'You' && this.playerOut ? 'Eliminated' : 'Running']));
+    names.forEach((n, i) => rows.push([String(i + 1), n, i === 0 && success ? 'Winner' : this.out.includes(n) ? 'Eliminated' : n === 'You' && ctx.disabled ? 'DNF' : n === 'You' && this.playerOut ? 'Eliminated' : 'Running']));
     return {
-      title: success ? 'Last car running' : this.playerOut ? 'Eliminated' : 'Run ended',
+      title: success ? 'Last car running' : ctx.disabled ? 'DNF · Vehicle disabled' : this.playerOut ? 'Eliminated' : 'Run ended',
       details: [['Position', `${pos} / ${total}`], ['Survived', fmtTime(ctx.run.elapsed)], ['Eliminated rivals', String(this.out.length)]],
       table: { head: ['Pos', 'Driver', 'Status'], rows, highlight: names.indexOf('You') },
       record: { key: 'elimination', value: pos, lower: true, text: `best finish P${pos}` },
@@ -387,7 +400,7 @@ class Elimination implements ModeController {
   }
   order(ctx: ModeContext): string[] {
     const racers = ctx.traffic.racers().sort((a, b) => b.s - a.s).map((a) => a.name);
-    const alive = this.playerOut ? [...racers, 'You'] : [...racers.filter((_, i) => i < this.place - 1), 'You', ...racers.filter((_, i) => i >= this.place - 1)];
+    const alive = this.isOut(ctx) ? [...racers, 'You'] : [...racers.filter((_, i) => i < this.place - 1), 'You', ...racers.filter((_, i) => i >= this.place - 1)];
     return [...alive, ...[...this.out].reverse()];
   }
 }
@@ -459,7 +472,7 @@ class DragRace implements ModeController {
     const r = ctx.traffic.agents.find((a) => a.rival && a.brain);
     const rivalEt = r?.finished ? r.finishTime : 0;
     return {
-      title: !this.finished ? 'Run aborted' : success ? 'Win light' : 'Beaten to the line',
+      title: !this.finished ? (ctx.disabled ? 'DNF · Vehicle disabled' : 'Run aborted') : success ? 'Win light' : 'Beaten to the line',
       details: [
         ['Reaction', this.jump ? 'Jump start' : this.reaction >= 0 ? `${this.reaction.toFixed(3)} s` : '—'],
         ['60 ft', this.sixty ? `${this.sixty.toFixed(3)} s` : '—'], ['1/8 mile', this.eighth ? `${this.eighth.toFixed(3)} s` : '—'],
@@ -531,7 +544,7 @@ class CheckpointRush implements ModeController {
   }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     return {
-      title: success ? 'Checkpoints cleared' : 'Out of time',
+      title: success ? 'Checkpoints cleared' : ctx.disabled ? 'Vehicle disabled' : 'Out of time',
       details: [['Checkpoints', `${this.reached}`], ['Distance', `${((ctx.player.roadS - ctx.startS) / 1000).toFixed(2)} km`], ['Time driven', fmtTime(ctx.run.elapsed)], ['Near misses', String(ctx.nearMisses)]],
       record: { key: 'checkpoint', value: this.reached, lower: false, text: `${this.reached} checkpoints` },
       credits: 120 * this.reached + (success ? 400 : 0), xp: 40 * this.reached + (success ? 150 : 0), win: success,
@@ -589,7 +602,7 @@ class Precision implements ModeController {
     const acc = (this.passed / this.total) * 100;
     const score = this.passed * 100 + Math.max(0, this.limit - ctx.run.elapsed);
     return {
-      title: success ? 'Precision cleared' : 'Not precise enough',
+      title: success ? 'Precision cleared' : ctx.disabled ? 'Vehicle disabled' : 'Not precise enough',
       details: [['Gates cleared', `${this.passed} / ${this.total}`], ['Accuracy', `${acc.toFixed(0)} %`], ['Time', fmtTime(ctx.run.elapsed)], ['Target', `${this.need} gates`]],
       record: { key: 'precision', value: score, lower: false, text: `${this.passed}/${this.total} in ${fmtTime(ctx.run.elapsed)}` },
       credits: 40 * this.passed + (success ? 500 : 0), xp: 15 * this.passed + (success ? 180 : 0), win: success,
@@ -703,7 +716,7 @@ class Gymkhana implements ModeController {
   }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     return {
-      title: success ? 'Gymkhana master' : 'Time up',
+      title: success ? 'Gymkhana master' : ctx.disabled ? 'Vehicle disabled' : 'Time up',
       details: [['Score', num(this.score)], ['Gates', String(this.gates)], ['Clean slaloms', String(this.slaloms)], ['Zone drift', `${num(this.zoneDrift)} pts`], ['Airtime', `${ctx.airtime.toFixed(1)} s`], ['Cones hit', String(this.cones)]],
       record: { key: 'gymkhana', value: this.score, lower: false, text: `${num(this.score)} pts` },
       credits: Math.round(this.score / 9) + (success ? 500 : 0), xp: Math.round(this.score / 25) + (success ? 150 : 0), win: success,
@@ -716,10 +729,14 @@ class Gymkhana implements ModeController {
 
 // ---------------------------------------------------------------- survival
 
+/**
+ * v1.3: the Survival hull IS the shared vehicle integrity (one health system). Hazard damage is
+ * applied by the engine's damage rules (Survival profile in damage/DamageConfig.ts), repairs go
+ * through ctx.repair and the "keep moving" drain through ctx.damage. Reaching 0 % wrecks the car.
+ */
 class Survival implements ModeController {
   readonly mode: RunMode = 'survival';
   private readonly target = 120;
-  private hull = 100;
   private wave = 1;
   private nextSpawn = 0;
   private dodged = 0;
@@ -763,39 +780,36 @@ class Survival implements ModeController {
   }
   step(ctx: ModeContext, dt: number, events: readonly ObstacleEvent[], count: number): void {
     this.stalled = ctx.player.speed < 5 ? this.stalled + dt : 0;
-    if (this.stalled > 5) this.hull -= dt * 11;
+    if (this.stalled > 5) ctx.damage(dt * 11);
     while (this.nextSpawn < ctx.player.roadS + 420) this.spawn(ctx);
-    const scale = { easy: 0.6, normal: 0.85, hard: 1, expert: 1.2 }[this.opts.difficulty];
     for (let i = 0; i < count; i++) {
       const e = events[i];
-      let dmg = 0;
-      if (e.kind === 'barricade') dmg = 22;
-      else if (e.kind === 'barrel') dmg = 9;
-      else if (e.kind === 'cone') dmg = 2;
-      else if (e.kind === 'pickup') {
-        if (e.o.tag === 'repair') { this.hull = Math.min(100, this.hull + 30); this.repairs++; ctx.popup('Repair', '+30 %', 'good'); }
-        else { ctx.player.addNitro(0.5); ctx.popup('Nitro', '+50 %', 'good'); }
+      if (e.kind === 'pickup') {
+        if (e.o.tag === 'repair') {
+          const fixed = ctx.repair(30);
+          this.repairs++;
+          ctx.popup('Repair', `+${Math.round(fixed)} %`, 'good');
+        } else { ctx.player.addNitro(0.5); ctx.popup('Nitro', '+50 %', 'good'); }
       }
-      if (dmg) { this.hull -= dmg * scale; this.hits++; ctx.popup('Hull damage', `−${Math.round(dmg * scale)} %`, 'bad'); }
     }
-    if (ctx.impact > 3) { this.hull -= Math.min(30, ctx.impact * 1.3) * scale; this.hits++; }
+    if (ctx.stepDamage >= 0.5) { this.hits++; ctx.popup('Hull damage', `−${Math.round(ctx.stepDamage)} %`, 'bad'); }
     // Hazards left behind untouched count as dodged.
     for (const o of ctx.obstacles.list) {
       if (o.state === 0 && o.s < ctx.player.roadS - 10 && (o.kind === 'barricade' || o.kind === 'barrel')) { o.state = 2; this.dodged++; }
     }
     this.wave = 1 + Math.floor(ctx.run.elapsed / 20);
-    if (this.hull <= 0) { this.hull = 0; ctx.end(false); }
-    else if (ctx.run.elapsed >= this.target) { this.met = true; ctx.end(true); }
+    // Reaching 0 % is handled once by the engine (vehicle disabled → results).
+    if (!ctx.disabled && ctx.run.elapsed >= this.target) { this.met = true; ctx.end(true); }
   }
   objective(ctx: ModeContext): ObjectiveView {
     return {
-      label: `Wave ${this.wave}`, time: fmtTime(ctx.run.elapsed), progress: `Hull ${Math.ceil(this.hull)} %`,
-      fill: this.hull / 100, position: this.met ? 'Target met' : this.stalled > 3 ? 'Keep moving' : `${Math.ceil(this.target - ctx.run.elapsed)} s to go`,
+      label: `Wave ${this.wave}`, time: fmtTime(ctx.run.elapsed), progress: `Hull ${Math.ceil(ctx.integrity)} %`,
+      fill: ctx.integrity / 100, position: this.met ? 'Target met' : this.stalled > 3 ? 'Keep moving' : `${Math.ceil(this.target - ctx.run.elapsed)} s to go`,
     };
   }
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     return {
-      title: this.hull <= 0 ? (success ? 'Survived — then wrecked' : 'Wrecked') : success ? 'Survivor' : 'Run ended',
+      title: ctx.disabled ? 'Wrecked' : success ? 'Survivor' : 'Run ended',
       details: [['Time survived', fmtTime(ctx.run.elapsed)], ['Waves', String(this.wave)], ['Hazards dodged', String(this.dodged)], ['Hits taken', String(this.hits)], ['Repairs', String(this.repairs)]],
       record: { key: 'survival', value: ctx.run.elapsed, lower: false, text: `${fmtTime(ctx.run.elapsed)} survived` },
       credits: Math.round(ctx.run.elapsed * 6) + (success ? 400 : 0), xp: Math.round(ctx.run.elapsed * 2) + (success ? 150 : 0), win: success,
@@ -882,7 +896,7 @@ class Arcade implements ModeController {
     const done = this.goals.filter((g) => g.done).length;
     const score = done * 1000 + (success ? Math.round(ctx.run.remaining ?? 0) * 10 : 0);
     return {
-      title: success ? 'All objectives complete' : `${done} of 3 complete`,
+      title: success ? 'All objectives complete' : ctx.disabled ? `Vehicle disabled · ${done} of 3` : `${done} of 3 complete`,
       details: this.goals.map((g): [string, string] => [g.label, `${g.done ? 'Done' : 'Missed'} · ${this.line(g).split(': ')[1]}`]),
       record: { key: this.opts.arcade === 'shuffle' ? 'arcade' : `arcade:${this.daySeed}`, value: score, lower: false, text: `${done}/3 objectives` },
       credits: done * 350 + (success ? 400 : 0), xp: done * 120 + (success ? 120 : 0), win: success,
@@ -942,11 +956,11 @@ class RivalBattle implements ModeController {
     const first = success && !(ctx.career.rivals ?? []).includes(r.id);
     if (success) { ctx.career.rivals = [...new Set([...(ctx.career.rivals ?? []), r.id])]; }
     const rows = this.inner.order(ctx);
-    const margin = rows[0].player && rows[1]?.finished ? `${(rows[1].time - rows[0].time).toFixed(2)} s ahead` : rows[0].player ? `${Math.max(0, Math.round(rows[0].progress - (rows[1]?.progress ?? 0)))} m ahead at the line` : `${(rows[0].time - (rows[1]?.time ?? 0)).toFixed(2)} s`;
+    const margin = ctx.disabled ? 'DNF' : rows[0].player && rows[1]?.finished ? `${(rows[1].time - rows[0].time).toFixed(2)} s ahead` : rows[0].player ? `${Math.max(0, Math.round(rows[0].progress - (rows[1]?.progress ?? 0)))} m ahead at the line` : `${(rows[0].time - (rows[1]?.time ?? 0)).toFixed(2)} s`;
     return {
-      ...f, title: success ? `${r.nick} beaten` : `${r.nick} wins`,
+      ...f, title: success ? `${r.nick} beaten` : ctx.disabled ? `DNF · ${r.nick} wins` : `${r.nick} wins`,
       details: [['Rival', `${r.name} "${r.nick}"`], ['Style', r.personality], ['Margin', margin], ...f.details.slice(1, 2), [success ? 'Says' : 'Says', success ? r.win : r.lose]],
-      credits: success ? r.reward + (first ? Math.round(r.reward * 0.5) : 0) : 200, xp: success ? 350 : 120,
+      credits: success ? r.reward + (first ? Math.round(r.reward * 0.5) : 0) : ctx.disabled ? 0 : 200, xp: success ? 350 : ctx.disabled ? 60 : 120,
       record: { key: 'rival', value: (ctx.career.rivals ?? []).length, lower: false, text: `${(ctx.career.rivals ?? []).length} / ${RIVALS.length} rivals beaten` },
     };
   }
@@ -1027,9 +1041,11 @@ class Championship implements ModeController {
     const order: string[] = this.inner instanceof Elimination ? this.inner.order(ctx) : this.inner.order(ctx).map((r) => (r.player ? 'You' : r.name));
     const last = this.round === 3;
     const mult = last ? 2 : 1;
-    order.forEach((name, i) => { if (Object.hasOwn(st.points, name)) st.points[name] += (CHAMP_POINTS[i] ?? 0) * mult; });
+    // A disabled car is classified last and scores no points (DNF); rivals score by their order.
+    const dnf = ctx.disabled;
+    order.forEach((name, i) => { if (Object.hasOwn(st.points, name) && !(dnf && name === 'You')) st.points[name] += (CHAMP_POINTS[i] ?? 0) * mult; });
     const pos = order.indexOf('You') + 1;
-    st.history.push(`${this.venue.name}: P${pos}`);
+    st.history.push(`${this.venue.name}: ${dnf ? 'DNF' : `P${pos}`}`);
     const table = championshipTable(st);
     const champion = last && table[0].name === 'You';
     st.round++;
@@ -1039,11 +1055,11 @@ class Championship implements ModeController {
       ctx.career.trophies[this.division] = (ctx.career.trophies[this.division] ?? 0) + 1;
     }
     return {
-      title: last ? (champion ? 'Champion' : `Championship · P${table.findIndex((r) => r.name === 'You') + 1}`) : `Round ${this.round + 1} · P${pos}`,
-      details: [['Round', this.venue.name], ['Finish', `P${pos}`], ['Points scored', `+${(CHAMP_POINTS[pos - 1] ?? 0) * mult}`], ['Standing', `P${table.findIndex((r) => r.name === 'You') + 1} of ${table.length}`]],
+      title: last ? (champion ? 'Champion' : `Championship · P${table.findIndex((r) => r.name === 'You') + 1}`) : `Round ${this.round + 1} · ${dnf ? 'DNF' : `P${pos}`}`,
+      details: [['Round', this.venue.name], ['Finish', dnf ? 'DNF' : `P${pos}`], ['Points scored', `+${dnf ? 0 : (CHAMP_POINTS[pos - 1] ?? 0) * mult}`], ['Standing', `P${table.findIndex((r) => r.name === 'You') + 1} of ${table.length}`]],
       table: { head: ['Pos', 'Driver', 'Points'], rows: table.map((r, i) => [String(i + 1), r.name, String(r.points)]), highlight: table.findIndex((r) => r.name === 'You') },
-      credits: (PLACE_CREDITS[pos - 1] ?? 100) + (champion ? 6000 : 0), xp: (PLACE_XP[pos - 1] ?? 80) + (champion ? 1500 : 0),
-      win: champion || (!last && pos === 1), nextRound: !last,
+      credits: (dnf ? 0 : PLACE_CREDITS[pos - 1] ?? 100) + (champion ? 6000 : 0), xp: (dnf ? 60 : PLACE_XP[pos - 1] ?? 80) + (champion ? 1500 : 0),
+      win: champion || (!last && pos === 1 && !dnf), nextRound: !last,
       record: last ? { key: 'championship', value: ctx.career.titles, lower: false, text: `${ctx.career.titles} titles` } : undefined,
     };
   }

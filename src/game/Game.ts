@@ -24,7 +24,7 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { Scoring } from './Scoring';
 import { GarageStage } from './GarageStage';
 import { CHALLENGES, DIVISIONS, DIVISION_EVENTS, DIVISION_NAMES, HISTORY_LIMIT, careerDivision, challengeAvailable, divisionIndex, upgradePrice, vehicleAvailable } from './Career';
-import { newRun, RUN_LIMITS, RUN_MODES, type RunMode, type RunResult } from './Run';
+import { newRun, RUN_LIMITS, RUN_MODES, type RunDamageSummary, type RunMode, type RunResult } from './Run';
 import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings, ShowroomView } from './EngineAPI';
 import { Road, LANES, CHUNK_LENGTH, type RoadPoint } from '../world/Road';
 import { CLIMATE, SessionClock, SKY_LIGHT, supportsSnow, type ActiveWeather, type Weather } from '../world/Atmosphere';
@@ -34,7 +34,7 @@ import { createWorldMaterials, type WorldMaterials } from '../world/Materials';
 import { Sky } from '../world/Sky';
 import { FinishGate } from '../world/FinishGate';
 import { Obstacles } from '../world/Obstacles';
-import { createMode, sprintField, type ModeContext, type ModeController } from './Modes';
+import { createMode, fmtTime, sprintField, type ModeContext, type ModeController } from './Modes';
 import type { AiDifficulty } from '../core/Settings';
 import { PhysicsWorld, type ContactResult } from '../physics/PhysicsWorld';
 import { VehiclePhysics, type PhysicsEvents } from '../physics/VehiclePhysics';
@@ -44,6 +44,8 @@ import { VEHICLES, getVehicleDef, type HandlingStats, type VehicleDef } from '..
 import { VehicleVisual } from '../vehicles/VehicleBuilder';
 import { COSMETICS, computeStats, cosmeticItems, defaultCustomization, mergeCustomization, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
 import { attachModelIfAvailable } from '../vehicles/ModelLoader';
+import { DamageSmoke } from '../effects/DamageSmoke';
+import { KEY_WALL_LEFT, KEY_WALL_RIGHT, VehicleIntegrity, displayIntegrity, resolveDamageConfig, type DamageSnapshot } from './damage';
 
 const STEP = 1 / 120;
 const MAX_STEPS = 12;
@@ -51,6 +53,11 @@ const REBASE = 800;
 
 /** Test-hook autopilot drives at racing pace in these modes. */
 const RACE_MODES = new Set<RunMode>(['sprint', 'circuit', 'elimination', 'rival', 'championship', 'drag']);
+
+/** v1.3: modes where completed clean-driving sections add score (free roam scoring modes). */
+const CLEAN_BONUS_MODES = new Set<RunMode>(['endless', 'custom']);
+/** v1.3: modes whose target is banked points (a disabled car keeps what it banked). */
+const BANKED_TARGET_MODES = new Set<RunMode>(['drift', 'stunt']);
 
 /** Car models kept in memory at once (the driven car is always kept on top of this). */
 const MAX_CACHED_VISUALS = 4;
@@ -65,6 +72,15 @@ export class Game implements MidnightEngine {
   readonly origin = new THREE.Vector3();
   readonly audio = new AudioEngine();
   readonly scoring: Scoring;
+  /** v1.3: player vehicle integrity (read through getDamage()). */
+  private readonly integrity: VehicleIntegrity;
+  private readonly damageSmoke = new DamageSmoke();
+  /** Integrity removed by collisions in the current fixed step (Survival popups). */
+  private stepDamage = 0;
+  /** Seconds left in which wall contact is treated as part of a landing (never damage). */
+  private landGrace = 0;
+  /** True once the car reached 0 % this run (the run ends exactly once). */
+  private disabledRun = false;
   private readonly garage: GarageStage;
   private showroomView: ShowroomView = 'home';
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -175,12 +191,20 @@ export class Game implements MidnightEngine {
     this.rig.shakeAmount = settings.cameraShake;
     this.scene.add(this.rig.camera);
     this.scoring = new Scoring(this.events);
+    this.integrity = new VehicleIntegrity(this.events);
+    this.events.on('damage:impact', ({ amount, category }) => {
+      // Feedback scales with how much the hit cost (camera, controller), never on harmless scrapes.
+      const k = Math.min(1, amount / 20);
+      this.rig.addImpulse(0.12 + k * 0.5);
+      this.input.rumble(0.25 + k * 0.75, category === 'major' ? 320 : 180);
+    });
     this.events.on('drift:end', ({ score, banked }) => {
       if (!banked || !this.accountEnabled) return;
       this.bankedDrift += score;
       this.storage.data.career.driftPoints += score;
     });
     this.events.on('jump:land', ({ airtime, bonus }) => {
+      this.landGrace = 0.6;
       if (!bonus || !this.accountEnabled) return;
       this.airtime += airtime;
       this.storage.data.career.airtime += airtime;
@@ -267,6 +291,11 @@ export class Game implements MidnightEngine {
       get impact() { return g.lastImpact; },
       get hold() { return g.holdThrottle; },
       set hold(v: number) { g.holdThrottle = v; },
+      get integrity() { return g.integrity.integrity; },
+      get disabled() { return g.integrity.disabled; },
+      get stepDamage() { return g.stepDamage; },
+      damage: (amount: number) => { g.stepDamage += g.integrity.damage(amount); },
+      repair: (amount: number) => g.integrity.repair(amount),
       end: (success: boolean) => g.endRun(success, true),
       popup: (text: string, value: string, kind: 'good' | 'bad' | 'info') => g.events.emit('mode:popup', { text, value, kind }),
       sound: (kind: 'good' | 'bad' | 'tick') => g.audio.blip(kind === 'tick' ? 660 : kind === 'good' ? 1180 : 240),
@@ -310,7 +339,7 @@ export class Game implements MidnightEngine {
     onTakeoff: () => {
       if (this._state === 'playing') this.events.emit('jump:start', {});
     },
-    onWallHit: (impact, x, y, z) => {
+    onWallHit: (impact, x, y, z, side) => {
       this.effects.sparks(x, y, z, this.player.vel.x, this.player.vel.z, Math.floor(4 + impact * 2));
       if (impact > 3) {
         this.rig.addImpulse(clamp(impact / 20, 0, 0.8));
@@ -319,6 +348,12 @@ export class Game implements MidnightEngine {
           this.events.emit('collision', { kind: 'wall', impact });
           this.scoring.crash(impact);
         }
+      }
+      // v1.3 damage: one deduplicated hit per side; harmless scrapes and the reset ghost never count.
+      // Jumps and landings are never punished: no damage in the air or just after touchdown.
+      if (this._state === 'playing' && this.run.countdown <= 0 && this.ghostTimer <= 0 && this.player.onGround && this.landGrace <= 0) {
+        const dealt = this.integrity.hit('wall', impact, side < 0 ? KEY_WALL_LEFT : KEY_WALL_RIGHT, side < 0 ? -1 : 1);
+        if (dealt > 0) { this.stepDamage += dealt; this.crashCount++; }
       }
     },
     onDriftStart: () => {},
@@ -453,6 +488,14 @@ export class Game implements MidnightEngine {
     const fixedSeeds = { drift: 1491, time: 220, sprint: 319, stunt: 770 };
     this.seed = route?.seed ?? opts.seed ?? fixedSeeds[mode as keyof typeof fixedSeeds] ?? (Date.now() >>> 0);
     this.sessionOpts = { ...opts, mode, arcadeSeed, seed: this.seed, challengeId: challenge?.id };
+    // v1.3: every event starts with a repaired car under this session's damage rules.
+    this.integrity.configure(resolveDamageConfig(this.storage.data.settings.difficulty, mode, opts.damage, this.sessionDifficulty));
+    this.integrity.reset();
+    this.integrity.setGrace(1.5);
+    this.disabledRun = false;
+    this.stepDamage = 0;
+    this.landGrace = 0;
+    this.damageSmoke.reset();
     if (route) {
       this.run.countdown = route.countdown;
       this.run.remaining = route.limit;
@@ -591,6 +634,47 @@ export class Game implements MidnightEngine {
       }
       if (success) this.grant(this.run.mode === 'sprint' ? 1050 : 700, 300);
     }
+    if (this.disabledRun && !this.ctl) {
+      // v1.1 modes: a dedicated "vehicle disabled" result (DNF in the timed races).
+      const mode = this.run.mode;
+      const st = this.scoring.state;
+      const race = mode === 'sprint' || mode === 'time';
+      // Short values: the title already says the car was disabled.
+      const rows: [string, string][] = race ? [['Result', 'DNF'], ['Distance', `${(st.distance / 1000).toFixed(2)} km`]] : [['Distance', `${(st.distance / 1000).toFixed(2)} km`]];
+      if (mode === 'drift') rows.push(['Banked drift', `${Math.round(this.bankedDrift).toLocaleString('en-US')} pts`]);
+      else if (mode === 'stunt') rows.push(['Airtime', `${this.airtime.toFixed(2)} s`]);
+      else if (race) rows.push(['Time', fmtTime(this.run.elapsed)]);
+      else rows.push(['Score', st.total.toLocaleString('en-US')]);
+      rows.push(['Top speed', `${Math.round(st.topSpeed * 3.6)} km/h`]);
+      extra = { ...extra, title: race ? 'DNF · Vehicle disabled' : success ? 'Target met · vehicle disabled' : 'Vehicle disabled', details: rows };
+    }
+    // v1.3: integrity summary, clean-driving record and the flawless bonus.
+    const dmg = this.integrity.state;
+    let flawlessBonus = 0;
+    if (this.accountEnabled && completed && !this.disabledRun && dmg.enabled && dmg.collisions === 0 && this.run.elapsed >= 30 && this.runCredits > 0) {
+      // Proportional to what the run earned, so it can't be farmed with short clean runs.
+      flawlessBonus = Math.min(1500, Math.round(this.runCredits * 0.12));
+      this.grant(flawlessBonus, Math.round(flawlessBonus / 4));
+    }
+    let cleanRecord = false;
+    if (this.accountEnabled && this.run.elapsed > 1 && dmg.enabled) {
+      const stats = this.storage.data.stats;
+      if (dmg.clean.best > stats.bestCleanStreak) {
+        cleanRecord = dmg.clean.best >= 1000;
+        stats.bestCleanStreak = dmg.clean.best;
+      }
+      if (this.disabledRun) stats.vehiclesDisabled++;
+    }
+    const damage: RunDamageSummary = {
+      enabled: dmg.enabled, final: displayIntegrity(dmg.integrity), lowest: displayIntegrity(dmg.minIntegrity), collisions: dmg.collisions,
+      damageTaken: Math.round(dmg.damageTaken), recovered: Math.round(dmg.recovered), bestClean: dmg.clean.best, flawlessBonus,
+    };
+    if (extra.details && dmg.enabled) {
+      const rows: [string, string][] = [['Integrity', `${damage.final} %`], ['Collisions', String(damage.collisions)]];
+      if (dmg.clean.best >= 500) rows.push(['Clean streak', `${(dmg.clean.best / 1000).toFixed(1)} km${cleanRecord ? ' · record' : ''}`]);
+      if (flawlessBonus) rows.push(['Flawless bonus', `+${flawlessBonus.toLocaleString('en-US')} CR`]);
+      extra.details = [...extra.details, ...rows];
+    }
     if (success && this.accountEnabled && (this.run.mode !== 'championship' || !extra.nextRound)) {
       const challenge = CHALLENGES.find((entry) => entry.id === this.run.challengeId);
       if (challenge && !career.challenges.includes(challenge.id)) {
@@ -618,9 +702,9 @@ export class Game implements MidnightEngine {
       if (division !== previousDivision) extra.promotion = DIVISION_NAMES[division];
     }
     this.result = {
-      ...this.run, completed, success: success || (this.run.remaining === null && completed && !this.ctl),
+      ...this.run, completed, success: success || (!this.disabledRun && this.run.remaining === null && completed && !this.ctl),
       distance: score.distance, score: score.total, topSpeedKmh: score.topSpeed * 3.6,
-      credits: this.runCredits, xp: this.runXp, ...extra,
+      credits: this.runCredits, xp: this.runXp, ...extra, disabled: this.disabledRun, damage,
     };
     this.storage.save();
     this.setState('results');
@@ -709,6 +793,9 @@ export class Game implements MidnightEngine {
     this.prevYaw = p.yaw;
     this.traffic.clearAround(p.roadS, 35);
     this.ghostTimer = 2;
+    // A reset never repairs the car, and it is not clean driving.
+    this.integrity.setGrace(2);
+    this.integrity.interruptRecovery();
     this.stuckTimer = 0;
     this.rig.snap();
     if (this._state === 'playing') {
@@ -958,6 +1045,10 @@ export class Game implements MidnightEngine {
     };
   }
 
+  getDamage(): Readonly<DamageSnapshot> {
+    return this.integrity.state;
+  }
+
   getDebugInfo(): DebugInfo {
     const info = this.renderer.info;
     return {
@@ -1092,6 +1183,12 @@ export class Game implements MidnightEngine {
     const wasNitro = p.nitroActive;
     p.surfaceWetness = this.wetness;
     p.weatherGrip = 1 - this.snowIntensity * 0.12;
+    // v1.3: damage costs a little power and grip (steering response itself is untouched).
+    const dmg = this.integrity.state;
+    p.damagePower = dmg.performance.power;
+    p.damageGrip = dmg.performance.grip;
+    this.stepDamage = 0;
+    if (this.landGrace > 0) this.landGrace -= dt;
     p.step(dt, inp);
     if (playing && p.nitroActive !== wasNitro) this.events.emit(p.nitroActive ? 'nitro:start' : 'nitro:end', {});
 
@@ -1127,8 +1224,15 @@ export class Game implements MidnightEngine {
         if (hit.impact > 4) this.crashCount++;
         this.lastImpact = Math.max(this.lastImpact, hit.impact);
         if (p.drifting && hit.impact > 5) p.drifting = false;
+        // v1.3 damage: which side of the car took the hit (contact normal vs the car's right).
+        const side = -(hit.nx * -Math.cos(p.yaw) + hit.nz * Math.sin(p.yaw));
+        this.stepDamage += this.integrity.hit(hit.agent.rival ? 'rival' : 'traffic', hit.impact, hit.agent.id, side > 0.35 ? 1 : side < -0.35 ? -1 : 0);
       }
     }
+    if (this.integrity.disabled) { this.disableVehicle(); return; }
+    // Clean driving: recovery and the clean-section streak (forward progress only).
+    const section = this.integrity.step(dt, p.speed, Math.max(0, p.roadS - prevS));
+    if (section && playing) this.cleanSection(section);
 
     if (playing) {
       this.scoring.update(dt, p.drifting, p.slip, p.speed, !p.onGround);
@@ -1151,9 +1255,16 @@ export class Game implements MidnightEngine {
     if (this.ctl) {
       // v1.2 modes: obstacles, then the mode's own rules.
       const ob = this.obstacles.step(p, prevS, dt);
+      for (let i = 0; i < ob.count; i++) {
+        const e = ob.events[i];
+        if (e.kind === 'cone' || e.kind === 'barrel' || e.kind === 'barricade') this.stepDamage += this.integrity.obstacle(e.kind, p.speed, e.o.d > p.roadD ? 1 : -1);
+      }
+      if (this.integrity.disabled) { this.disableVehicle(); return; }
       this.run.elapsed += dt;
       if (this.run.remaining !== null) this.run.remaining = this.run.remaining <= dt + 1e-7 ? 0 : this.run.remaining - dt;
       if (this._state === 'playing') this.ctl.step(this.ctx, dt, ob.events, ob.count);
+      // Mode rule damage (Survival stall drain) can disable the car too.
+      if (this._state === 'playing' && this.integrity.disabled) { this.disableVehicle(); return; }
       if (this._state === 'playing' && this.run.remaining === 0) this.endRun(false, true);
       this.lastImpact = 0;
       this.run.progress = Math.max(this.run.progress, p.roadS - this.startS);
@@ -1178,6 +1289,31 @@ export class Game implements MidnightEngine {
     if (!playing) this.scoring.state.topSpeed = Math.max(this.scoring.state.topSpeed, p.speed);
 
     this.road.prune(p.roadS - 2 * CHUNK_LENGTH - 400);
+  }
+
+  /** v1.3: a clean 1 km section; free-roam scoring modes add bonus points (and so credits). */
+  private cleanSection(sections: number): void {
+    const bonus = CLEAN_BONUS_MODES.has(this.run.mode) ? 200 + 100 * Math.min(sections - 1, 5) : 0;
+    if (bonus) this.scoring.bonus(bonus);
+    this.events.emit('streak:section', { sections, distance: this.integrity.state.clean.distance, bonus });
+    this.events.emit('mode:popup', { text: sections > 1 ? `Clean streak · ${sections} km` : 'Clean section', value: bonus ? `+${bonus}` : `${sections} km`, kind: 'good' });
+  }
+
+  /**
+   * v1.3: integrity reached 0. Ends the run exactly once: the pending drift chain is lost like in
+   * any crash, banked points stay, races record a DNF (mode controllers classify the car last).
+   */
+  private disableVehicle(): void {
+    if (this.disabledRun || this.result) return;
+    this.disabledRun = true;
+    this.scoring.crash(99);
+    this.audio.impact(26);
+    this.events.emit('vehicle:disabled', { mode: this.run.mode, distance: this.scoring.state.distance, elapsed: this.run.elapsed });
+    if (this.run.mode === 'stunt') this.run.progress = this.airtime;
+    const mode = this.run.mode;
+    // Drift / Stunt targets are banked points: a target already met before the wreck still counts.
+    const banked = BANKED_TARGET_MODES.has(mode) && this.run.goal > 0 && (mode === 'drift' ? this.bankedDrift : this.airtime) >= this.run.goal;
+    this.endRun(banked, true);
   }
 
   private setWeather(weather: ActiveWeather): void {
@@ -1255,12 +1391,25 @@ export class Game implements MidnightEngine {
     }
     const braking = (p.brakeInput > 0 && p.vF > 0.5) || (p.handbrake && p.speed > 1) ? 1 : 0;
     this.brakeLight += (braking - this.brakeLight) * damp(18, Math.max(dtReal, 0.001));
-    v.setLights(this.brakeLight, this.clock.daylight < 0.68 || this.tunnelBlend > 0.25 || this.mist > 0.45);
+    // v1.3: damaged lamps flicker or go dark (steady with reduced motion).
+    let headlights = this.clock.daylight < 0.68 || this.tunnelBlend > 0.25 || this.mist > 0.45;
+    let tail = this.brakeLight;
+    const lamps = this.integrity.state.lights;
+    if (lamps.headLeft !== 'ok' || lamps.headRight !== 'ok' || lamps.tail !== 'ok') {
+      const steady = this.rig.reducedMotion;
+      const flick = Math.sin(this.time * 41) * Math.sin(this.time * 17.3);
+      if (lamps.headLeft === 'broken' && lamps.headRight === 'broken') headlights = false;
+      else if (!steady && flick < -0.55) headlights = false;
+      if (lamps.tail === 'flicker' && !steady && flick > 0.6) tail = 0;
+    }
+    v.setLights(tail, headlights);
     v.setUnderglowPulse(this.rig.reducedMotion ? 0 : this.time);
     // Ghost flicker after reset.
     v.root.visible = this._state === 'photo' || this.storage.data.settings.reducedMotion || this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
     v.root.updateMatrixWorld(true);
     if (dt > 0) this.effects.updateCar(dt, v, p, o, this.wetness);
+    const smoke = this.integrity.state.smokeIntensity;
+    if (dt > 0 && smoke > 0) this.damageSmoke.update(this.effects, this.renderPos.x, this.renderPos.y, this.renderPos.z, this.renderYaw, p.halfLength, smoke, dt, p.vel.x, p.vel.z, this.rig.reducedMotion);
 
     // ---- traffic ----
     this.traffic.render(alpha, o, dtReal);

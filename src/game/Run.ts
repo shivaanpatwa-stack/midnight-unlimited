@@ -85,6 +85,25 @@ export interface RunResult extends RunStatus {
   record?: string;
   /** Championship: show a "Next round" button. */
   nextRound?: boolean;
+  /** v1.3: the run ended because the car reached 0 % integrity (DNF in races). */
+  disabled?: boolean;
+  /** v1.3: integrity summary for results screens. */
+  damage?: RunDamageSummary;
+}
+
+/** v1.3: what happened to the car during the run. */
+export interface RunDamageSummary {
+  enabled: boolean;
+  /** Integrity at the end (0..100, whole number). */
+  final: number;
+  lowest: number;
+  collisions: number;
+  damageTaken: number;
+  recovered: number;
+  /** Longest clean-driving streak (m). */
+  bestClean: number;
+  /** Credits awarded for finishing without taking damage (0 if none). */
+  flawlessBonus: number;
 }
 
 export function newRun(mode: RunMode, challengeId: string | null): RunStatus {

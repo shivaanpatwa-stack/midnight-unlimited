@@ -4,6 +4,7 @@ import { initPhysics } from './physics/PhysicsWorld';
 import { Game } from './game/Game';
 import { Hud } from './ui/Hud';
 import { Menus } from './ui/Menus';
+import { DamageIndicator } from './ui/DamageIndicator';
 
 async function boot(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -14,6 +15,7 @@ async function boot(): Promise<void> {
     status.textContent = 'Preparing showroom';
     const game = new Game(app);
     new Hud(game, app);
+    new DamageIndicator(game, app);
     new Menus(game, app);
     game.toMenu();
     game.start();

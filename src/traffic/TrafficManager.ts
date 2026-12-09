@@ -17,8 +17,9 @@ import { glowTexture } from '../world/Textures';
 import type { PhysicsWorld, ContactResult } from '../physics/PhysicsWorld';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import type { BiomeId } from '../world/Biomes';
+import { aiHit, aiPace, aiStep, resetAiIntegrity, type AiIntegrityState } from '../game/damage/AiIntegrity';
 
-export interface RoadAgent {
+export interface RoadAgent extends AiIntegrityState {
   id: number;
   active: boolean;
   rival: boolean;
@@ -115,6 +116,9 @@ export interface NearMissInfo {
 export interface TrafficCollision {
   agent: RoadAgent;
   impact: number;
+  /** v1.3: contact normal (render space, pushes the player away from the agent). */
+  nx: number;
+  nz: number;
   x: number;
   y: number;
   z: number;
@@ -164,6 +168,7 @@ export class TrafficManager {
         braking: false, laneTimer: 0, knockVd: 0, knockYaw: 0, knockSpin: 0, hitCooldown: 0, passedRel: 0, nearMissDone: false,
         halfLength: shape.length / 2, halfWidth: shape.width / 2, px: 0, pz: 0, py: 0, pyaw: 0, x: 0, z: 0, yaw: 0,
         brain: null, name: racer?.name ?? '', carId: racer?.id ?? '', finishTime: 0, eliminated: false, launchDelay: 0, thinkTimer: 0, slide: 0,
+        integrity: 100, damageCooldown: 0, damageClean: 0,
       });
       physics.addBox(i, shape.width / 2, 0.7, shape.length / 2);
       physics.setEnabled(i, false);
@@ -391,6 +396,7 @@ export class TrafficManager {
     a.laneTimer = this.rng.range(4, 14);
     a.knockVd = a.knockYaw = a.knockSpin = 0;
     a.hitCooldown = 0;
+    resetAiIntegrity(a);
     a.nearMissDone = false;
     a.passedRel = s - playerS;
     a.y = this.road.surfaceHeight(s, d);
@@ -433,6 +439,7 @@ export class TrafficManager {
       a.py = a.y;
       a.pyaw = a.yaw;
       a.hitCooldown = Math.max(0, a.hitCooldown - dt);
+      if (a.rival) aiStep(a, dt);
       // Leader following
       let gap = Infinity;
       let leaderSpeed = a.cruiseSpeed;
@@ -458,7 +465,8 @@ export class TrafficManager {
           a.thinkTimer = 1 / 30;
           let v = brain.targetSpeed(this.road, a.s, a.speed, 1 / 30);
           if (!a.finished && !a.eliminated) v *= brain.bandFactor(a.s - playerS);
-          a.cruiseSpeed = v;
+          // v1.3: a damaged rival loses a few percent of pace until it recovers (never disabled).
+          a.cruiseSpeed = v * aiPace(a);
           // Drift specialist: nose into the bend.
           const h0 = this.road.pointAt(a.s, this.pt).heading, h1 = this.road.pointAt(a.s + 12, this.pt).heading;
           a.slide = brain.slideYaw * Math.sign(h1 - h0);
@@ -623,8 +631,9 @@ export class TrafficManager {
       a.knockSpin += (this.contactRng.next() - 0.5) * Math.min(dvT, 12) * 0.25 + lat * 0.3;
       a.targetD = a.d;
       const impact = -vn;
+      if (a.rival && a.brain) aiHit(a, impact);
       if (a.hitCooldown <= 0 || impact > 6) {
-        if (!worst || impact > worst.impact) worst = { agent: a, impact, x: c.px + origin.x, y: c.py + origin.y, z: c.pz + origin.z };
+        if (!worst || impact > worst.impact) worst = { agent: a, impact, nx, nz, x: c.px + origin.x, y: c.py + origin.y, z: c.pz + origin.z };
       }
       a.hitCooldown = 1.0;
       a.nearMissDone = true;

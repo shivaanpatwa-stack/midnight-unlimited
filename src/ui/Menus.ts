@@ -4,6 +4,8 @@ import { supportsSnow, type TimeOfDay, type Weather } from '../world/Atmosphere'
 import type { MidnightEngine, SessionOptions, ShowroomView } from '../game/EngineAPI';
 import { careerLevel, CHALLENGES, challengeAvailable } from '../game/Career';
 import { CIRCUITS } from '../game/Modes';
+import { isDamageIntensity, isRecoveryOption } from '../game/damage/DamageConfig';
+import type { DamageIntensity, RecoveryOption } from '../game/damage/DamageTypes';
 import { RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
 import type { Action } from '../input/InputManager';
 import { DIFFICULTY_ASSISTS, TRAFFIC_DENSITIES, type AiDifficulty, type DrivingAssists, type DrivingDifficulty, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
@@ -45,6 +47,9 @@ export class Menus {
   private environment = '';
   private modeGroup: ModeCategory = 'free';
   private modeDifficulty: AiDifficulty | '' = '';
+  /** v1.3 Custom Run damage rules. */
+  private damage: DamageIntensity = 'standard';
+  private recovery: RecoveryOption = 'standard';
   private track = 0;
   private seriesDivision: Division | '' = '';
   private rivalId = '';
@@ -221,6 +226,7 @@ export class Menus {
         group: this.modeGroup, mode: this.mode, environment: this.environment, weather: this.weather, timeOfDay: this.timeOfDay, cycleTime: this.cycleTime, traffic: this.traffic,
         defaultTraffic: save.settings.trafficDensity, difficulty: this.modeDifficulty, defaultDifficulty: save.settings.aiDifficulty,
         track: this.track, seriesDivision: this.seriesDivision, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
+        damage: this.damage, recovery: this.recovery,
       }); break;
       case 'Garage': content = this.garage.render(); break;
       case 'Dealership': content = dealership(g, showroomCars, this.dealerIndex, this.compare, this.dealerFilter); break;
@@ -310,6 +316,7 @@ export class Menus {
     const runStat = r.mode === 'stunt' ? 'Airtime' : r.mode === 'drift' ? 'Banked drift' : 'Elapsed time';
     const rows = [['Distance', km(r.distance || r.progress)], ['Score', num(r.score)], [runStat, result], ['Top speed', `${num(r.topSpeedKmh)} km/h`]];
     if (r.mode === 'sprint') rows.unshift(['Position', `${r.place} / 4`]);
+    if (r.damage?.enabled) rows.push(['Integrity', `${r.damage.final} %`]);
     this.overlay.innerHTML = `<section class="result-panel" aria-label="Run results">
       <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${title}</h1>
       <div class="stat-grid">${rows.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
@@ -349,6 +356,7 @@ export class Menus {
     if (mode === 'custom') {
       options.biome = this.environment ? this.environment as BiomeId : undefined;
       options.trafficDensity = this.traffic ? TRAFFIC_DENSITIES[this.traffic].scale : undefined;
+      options.damage = { intensity: this.damage, recovery: this.recovery };
     }
     this.engine.startSession(options);
   }
@@ -599,6 +607,8 @@ export class Menus {
       this.refresh('[data-run="environment"]');
     }
     if (d.run === 'difficulty') this.modeDifficulty = input.value as AiDifficulty | '';
+    if (d.run === 'damage' && isDamageIntensity(input.value)) { this.damage = input.value; this.refresh('[data-run="damage"]'); }
+    if (d.run === 'recovery' && isRecoveryOption(input.value)) this.recovery = input.value;
     if (d.run === 'seriesDivision') {
       this.seriesDivision = input.value as Division | '';
       this.refresh('[data-run="seriesDivision"]');

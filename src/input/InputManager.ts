@@ -124,6 +124,8 @@ export class InputManager {
   private padThrottle = 0;
   private padBrake = 0;
   private padActions = new Set<Action>();
+  /** v1.3: index of the pad in use (-1 = none), for collision rumble. */
+  private padIndex = -1;
   enabled = true;
   /** When true (during gameplay), every bound key has its browser default suppressed. */
   blockBoundKeys = true;
@@ -266,8 +268,10 @@ export class InputManager {
     this.padActions.clear();
     this.padSteer = this.padThrottle = this.padBrake = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    this.padIndex = -1;
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
+      this.padIndex = pad.index;
       const x = pad.axes[0] ?? 0;
       const dz = 0.12;
       this.padSteer = Math.abs(x) < dz ? 0 : Math.sign(x) * ((Math.abs(x) - dz) / (1 - dz));
@@ -286,6 +290,17 @@ export class InputManager {
       }
       break; // first connected pad only
     }
+  }
+
+  /**
+   * v1.3: short controller rumble for collision feedback (0..1). No-op without a pad or haptics,
+   * so keyboard and controller play stay otherwise identical.
+   */
+  rumble(strength: number, ms: number): void {
+    if (this.padIndex < 0 || !navigator.getGamepads) return;
+    const pad = navigator.getGamepads()[this.padIndex] as (Gamepad & { vibrationActuator?: { playEffect?: (type: string, params: object) => Promise<unknown> } }) | null;
+    const s = Math.max(0, Math.min(1, strength));
+    pad?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: s, weakMagnitude: Math.min(1, s * 1.3) })?.catch(() => {});
   }
 
   dispose(): void {

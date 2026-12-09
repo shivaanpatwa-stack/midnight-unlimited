@@ -20,6 +20,7 @@ import type { BiomeId } from '../world/Biomes';
 import type { RunMode, RunResult, RunStatus } from './Run';
 import type { PerformanceUpgrades } from '../vehicles/Customization';
 import type { SaveData } from '../persistence/Storage';
+import type { DamageOptions, DamageSnapshot } from './damage/DamageTypes';
 
 export interface SessionOptions {
   /** World seed. Same seed => same road. Omit for random. */
@@ -47,6 +48,8 @@ export interface SessionOptions {
   arcade?: 'daily' | 'shuffle';
   /** Keeps a shuffled challenge repeatable when restarting. */
   arcadeSeed?: number;
+  /** v1.3: damage intensity / recovery (Custom Run). Omit for the difficulty defaults. */
+  damage?: DamageOptions;
 }
 
 /** Live read-only snapshot, cheap to call every frame. */
@@ -173,4 +176,9 @@ export interface MidnightEngine {
   // ---- read-only state ----
   getTelemetry(): Telemetry;
   getDebugInfo(): DebugInfo;
+  /**
+   * v1.3: read-only vehicle integrity snapshot (see game/damage/DamageTypes.ts). Cheap, safe to
+   * call every frame; the same object is reused, so copy values you want to keep.
+   */
+  getDamage(): Readonly<DamageSnapshot>;
 }

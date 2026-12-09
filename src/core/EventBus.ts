@@ -5,8 +5,10 @@ import type { ActiveWeather } from '../world/Atmosphere';
  */
 import type { RunResult } from '../game/Run';
 import type { BiomeId } from '../world/Biomes';
+import type { DamageEvents } from '../game/damage/DamageTypes';
 
-export interface GameEvents {
+/** v1.3: damage / recovery / disabled / clean-streak events live in DamageEvents (game/damage). */
+export interface GameEvents extends DamageEvents {
   'state:change': { state: GameStateId; prev: GameStateId };
   'session:start': { seed: number; vehicleId: string };
   'session:reset': {};

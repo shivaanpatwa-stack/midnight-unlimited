@@ -10,6 +10,8 @@ import { TIME_OF_DAY, WEATHER, supportsSnow, type TimeOfDay, type Weather } from
 import { BIOMES, type BiomeId } from '../world/Biomes';
 import { statRatings } from '../vehicles/Customization';
 import { CLASS_NAMES, getVehicleDef, type Division, type VehicleDef } from '../vehicles/VehicleDefs';
+import { DAMAGE_INTENSITIES, RECOVERY_OPTIONS } from '../game/damage/DamageConfig';
+import type { DamageIntensity, RecoveryOption } from '../game/damage/DamageTypes';
 import { button, cap, cr, icon, iconButton, km, modeImage, modeVisuals, num, range, select, specifications, time, toggle } from './Presentation';
 
 const ACTION_LABELS: Record<Action, string> = {
@@ -52,6 +54,9 @@ export interface ModeMenuState {
   rivalId: string;
   arcade: 'daily' | 'shuffle';
   career: CareerData;
+  /** v1.3 Custom Run damage rules. */
+  damage: DamageIntensity;
+  recovery: RecoveryOption;
 }
 
 const DIFF_LABEL: Record<AiDifficulty, string> = { easy: 'Easy — beginner friendly', normal: 'Normal', hard: 'Hard', expert: 'Expert' };
@@ -81,6 +86,9 @@ function modeOptions(mode: RunMode, st: ModeMenuState): string {
   if (mode === 'custom') {
     parts.push(select('Environment', 'environment', st.environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run'));
     if (st.environment !== 'motorsport') parts.push(select('Traffic', 'traffic', st.traffic, [['', `Use settings (${TRAFFIC_DENSITIES[st.defaultTraffic].label})`], ...trafficOptions], 'run'));
+    // v1.3: vehicle damage rules for this run.
+    parts.push(select('Vehicle damage', 'damage', st.damage, Object.entries(DAMAGE_INTENSITIES), 'run'));
+    if (st.damage !== 'off') parts.push(select('Damage recovery', 'recovery', st.recovery, Object.entries(RECOVERY_OPTIONS), 'run'));
   }
   if (mode === 'custom' || mode === 'zen' || mode === 'circuit') {
     const biome = mode === 'circuit' ? CIRCUITS[st.track].biome : mode === 'zen' ? 'coastal' : st.environment as BiomeId || undefined;

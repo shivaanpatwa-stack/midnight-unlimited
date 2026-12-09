@@ -19,8 +19,9 @@ const BACKUP_KEY = KEY + ":backup";
  * v4 (1.2): driving assists, sensitivity, difficulty, audio mix, effects toggles.
  * v5 (1.2): records by track/day, rival ladder, championship progress, titles.
  * v6: per-car cosmetics and mastery, event history, division rewards and trophies.
+ * v7 (1.3): integrity stats (longest clean-driving streak, vehicles disabled). Older saves start at 0.
  */
-export const VERSION = 6;
+export const VERSION = 7;
 
 export interface SaveData {
   version: number;
@@ -36,6 +37,10 @@ export interface SaveData {
     bestDrift: number;
     totalDistance: number;
     bestTopSpeedKmh: number;
+    /** v1.3: longest clean-driving streak (m). */
+    bestCleanStreak: number;
+    /** v1.3: runs that ended with the vehicle disabled. */
+    vehiclesDisabled: number;
   };
 }
 
@@ -48,7 +53,7 @@ function defaults(): SaveData {
     bindings: null,
     bindingsVersion: BINDINGS_VERSION,
     career: newCareer(),
-    stats: { bestDistance: 0, bestScore: 0, bestDrift: 0, totalDistance: 0, bestTopSpeedKmh: 0 },
+    stats: { bestDistance: 0, bestScore: 0, bestDrift: 0, totalDistance: 0, bestTopSpeedKmh: 0, bestCleanStreak: 0, vehiclesDisabled: 0 },
   };
 }
 

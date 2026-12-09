@@ -70,6 +70,9 @@ export class VehiclePhysics {
   /** Grip multiplier from the surface (oil, gravel). 1 = normal. Set by the game each step. */
   surfaceGrip = 1;
   weatherGrip = 1;
+  /** v1.3 damage: fictional engine output (accel, half of it on top speed) and grip multipliers. Set by Game. */
+  damagePower = 1;
+  damageGrip = 1;
   nitro = 0;
   nitroActive = false;
   jumpCooldown = 0;
@@ -178,7 +181,7 @@ export class VehiclePhysics {
     const vF0 = vF;
     if (this.onGround) {
       // ---------- longitudinal ----------
-      const top = st.topSpeed + (this.nitroActive ? st.nitroTopSpeed : 0);
+      const top = (st.topSpeed + (this.nitroActive ? st.nitroTopSpeed : 0)) * (0.5 + 0.5 * this.damagePower);
       const manual = !this.assists.autoTransmission;
       let a = 0;
       if (input.throttle > 0 && !(input.brake > 0 && vF > 1)) {
@@ -194,7 +197,7 @@ export class VehiclePhysics {
           if (this.shiftTimer > 0) gearFactor *= 0.15;
           if (this.perfectShift > 0) gearFactor *= 1.1;
         }
-        a += input.throttle * st.accel * 1.04 * Math.max(curve, -0.4) * launch * gearFactor * (this.drifting ? 0.9 : 1);
+        a += input.throttle * st.accel * 1.04 * this.damagePower * Math.max(curve, -0.4) * launch * gearFactor * (this.drifting ? 0.9 : 1);
       }
       if (input.brake > 0) {
         // Firmer, immediate braking; slightly stronger at speed so stops feel decisive.
@@ -308,7 +311,7 @@ export class VehiclePhysics {
 
       // ---------- lateral grip ----------
       const wet = (1 - 0.17 * this.surfaceWetness) * this.surfaceGrip * this.weatherGrip;
-      let normalGrip = st.grip * h.gripMul * wet;
+      let normalGrip = st.grip * h.gripMul * wet * this.damageGrip;
       if (as.stability) {
         // Extra grip in normal driving, more the further the car starts to slide.
         normalGrip *= 1 + tune.stability * (1 + 2 * smoothstep(0.05, 0.2, absSlip));

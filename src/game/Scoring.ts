@@ -155,6 +155,11 @@ export class Scoring {
     return bonus;
   }
 
+  /** v1.3: award bonus points (clean-driving sections). */
+  bonus(points: number): void {
+    if (points > 0) this.addPoints(points);
+  }
+
   /** Bank anything pending (end of session). */
   flush(): void {
     this.endDrift(true);
