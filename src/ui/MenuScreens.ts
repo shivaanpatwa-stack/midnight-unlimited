@@ -7,11 +7,11 @@ import { PERSONALITY_LABELS } from '../traffic/RacerAI';
 import { AI_DIFFICULTIES, type AiDifficulty, DIFFICULTIES, DIFFICULTY_LABELS, GRAPHICS_PRESETS, HANDLING_LABELS, HANDLING_MODES, TRAFFIC_DENSITIES, type DrivingAssists, type TrafficDensity, type UserSettings } from '../core/Settings';
 import { ACTIONS, type Action } from '../input/InputManager';
 import { TIME_OF_DAY, WEATHER, supportsSnow, type TimeOfDay, type Weather } from '../world/Atmosphere';
-import { BIOMES, type BiomeId } from '../world/Biomes';
+import { BIOMES } from '../world/Biomes';
 import { statRatings } from '../vehicles/Customization';
 import { CLASS_NAMES, getVehicleDef, type Division, type VehicleDef } from '../vehicles/VehicleDefs';
 import { DAMAGE_INTENSITIES, RECOVERY_OPTIONS } from '../game/damage/DamageConfig';
-import type { DamageIntensity, RecoveryOption } from '../game/damage/DamageTypes';
+import type { RunPreferences } from '../persistence/Storage';
 import { button, cap, cr, icon, iconButton, km, modeImage, modeVisuals, num, range, select, specifications, time, toggle } from './Presentation';
 
 const ACTION_LABELS: Record<Action, string> = {
@@ -31,9 +31,9 @@ const trafficOptions = Object.entries(TRAFFIC_DENSITIES).map(([key, { label, sca
 export function home(engine: MidnightEngine): string {
   const car = engine.getVehicles().find(({ id }) => id === engine.getVehicleId())!;
   return `<section class="home-hero">
-    <h1>MIDNIGHT<span><i aria-hidden="true"></i>UNLIMITED</span></h1>
-    <p>Own the road after dark.</p>
-    <div class="home-actions">${button(`Drive now ${icon('drive')}`, 'quick-drive', true)}<button class="button" data-tab="Modes">Choose mode ${icon('grid')}</button></div>
+    <p class="release-label">Midnight Unlimited · v1.3</p>
+    <h1>LIMIT<span><i aria-hidden="true"></i>BREAK</span></h1>
+    <div class="home-actions">${button(`Drive now ${icon('drive')}`, 'quick-drive', true)}<button class="button" data-tab="Modes">Browse events ${icon('grid')}</button></div>
   </section>
   <div class="home-model"><span class="micro">Active vehicle</span><strong>${car.name}</strong><span>${CLASS_NAMES[car.archetype]} class</span></div>`;
 }
@@ -41,11 +41,9 @@ export function home(engine: MidnightEngine): string {
 export interface ModeMenuState {
   group: ModeCategory;
   mode: RunMode;
-  environment: string;
   weather: Weather;
   timeOfDay: TimeOfDay;
   cycleTime: boolean;
-  traffic: TrafficDensity | '';
   defaultTraffic: TrafficDensity;
   difficulty: AiDifficulty | '';
   defaultDifficulty: AiDifficulty;
@@ -54,9 +52,8 @@ export interface ModeMenuState {
   rivalId: string;
   arcade: 'daily' | 'shuffle';
   career: CareerData;
-  /** v1.3 Custom Run damage rules. */
-  damage: DamageIntensity;
-  recovery: RecoveryOption;
+  custom: RunPreferences;
+  defaultDrivingDifficulty: UserSettings['difficulty'];
 }
 
 const DIFF_LABEL: Record<AiDifficulty, string> = { easy: 'Easy — beginner friendly', normal: 'Normal', hard: 'Hard', expert: 'Expert' };
@@ -83,20 +80,24 @@ function recordLine(mode: RunMode, st: ModeMenuState): string {
 
 function modeOptions(mode: RunMode, st: ModeMenuState): string {
   const parts: string[] = [];
+  const custom = st.custom;
   if (mode === 'custom') {
-    parts.push(select('Environment', 'environment', st.environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run'));
-    if (st.environment !== 'motorsport') parts.push(select('Traffic', 'traffic', st.traffic, [['', `Use settings (${TRAFFIC_DENSITIES[st.defaultTraffic].label})`], ...trafficOptions], 'run'));
-    // v1.3: vehicle damage rules for this run.
-    parts.push(select('Vehicle damage', 'damage', st.damage, Object.entries(DAMAGE_INTENSITIES), 'run'));
-    if (st.damage !== 'off') parts.push(select('Damage recovery', 'recovery', st.recovery, Object.entries(RECOVERY_OPTIONS), 'run'));
+    parts.push(select('Environment', 'environment', custom.environment, [['', 'Mixed route'], ...Object.values(BIOMES).map((b): [string, string] => [b.id, b.name])], 'run'));
+    if (custom.environment !== 'motorsport') parts.push(select('Traffic', 'traffic', custom.traffic, [['', `Use settings (${TRAFFIC_DENSITIES[st.defaultTraffic].label})`], ...trafficOptions], 'run'));
+    parts.push(select('Driving difficulty', 'drivingDifficulty', custom.drivingDifficulty, [
+      ['', `Use settings (${st.defaultDrivingDifficulty})`], ...DIFFICULTIES.map((id): [string, string] => [id, DIFFICULTY_LABELS[id]]),
+    ], 'run'));
+    parts.push(select('Vehicle damage', 'damage', custom.damage, Object.entries(DAMAGE_INTENSITIES), 'run'));
+    if (custom.damage !== 'off') parts.push(select('Damage recovery', 'recovery', custom.recovery, Object.entries(RECOVERY_OPTIONS), 'run'));
   }
   if (mode === 'custom' || mode === 'zen' || mode === 'circuit') {
-    const biome = mode === 'circuit' ? CIRCUITS[st.track].biome : mode === 'zen' ? 'coastal' : st.environment as BiomeId || undefined;
+    const biome = mode === 'circuit' ? CIRCUITS[st.track].biome : mode === 'zen' ? 'coastal' : custom.environment || undefined;
+    const conditions = mode === 'custom' ? custom : st;
     const snowRoute = supportsSnow(biome);
     const choices = Object.entries(WEATHER).filter(([id]) => id !== 'snow' || snowRoute);
-    parts.push(select('Weather', 'weather', st.weather === 'snow' && !snowRoute ? 'dynamic' : st.weather, choices, 'run'));
-    parts.push(select('Time of day', 'timeOfDay', st.timeOfDay, Object.entries(TIME_OF_DAY), 'run'));
-    parts.push(select('Clock', 'cycleTime', st.cycleTime ? 'cycle' : 'fixed', [['fixed', 'Fixed time'], ['cycle', 'Dynamic cycle']], 'run'));
+    parts.push(select('Weather', 'weather', conditions.weather === 'snow' && !snowRoute ? 'dynamic' : conditions.weather, choices, 'run'));
+    parts.push(select('Time of day', 'timeOfDay', conditions.timeOfDay, Object.entries(TIME_OF_DAY), 'run'));
+    parts.push(select('Clock', 'cycleTime', conditions.cycleTime ? 'cycle' : 'fixed', [['fixed', 'Fixed time'], ['cycle', 'Dynamic cycle']], 'run'));
   }
   if (mode === 'circuit') parts.push(select('Circuit', 'track', String(st.track), CIRCUITS.map((c, i): [string, string] => [String(i), `${c.name} · ${c.laps} laps`]), 'run'));
   if (mode === 'rival') {
@@ -130,7 +131,7 @@ export function modes(st: ModeMenuState): string {
   const selected = RUN_MODES[mode];
   const visual = modeVisuals[mode];
   const list = (Object.keys(RUN_MODES) as RunMode[]).filter((id) => RUN_MODES[id].group === st.group);
-  const venue = mode === 'custom' ? st.environment as BiomeId : mode === 'circuit' ? CIRCUITS[st.track].biome : '';
+  const venue = mode === 'custom' ? st.custom.environment : mode === 'circuit' ? CIRCUITS[st.track].biome : '';
   const photographed = venue !== '';
   const cover = photographed ? `${import.meta.env.BASE_URL}previews/environments/${venue}.webp` : modeImage(mode);
   return `<section class="mode-page">
@@ -174,7 +175,8 @@ export function dealership(g: MidnightEngine, cars: VehicleDef[], index: number,
   const all = g.getVehicles();
   const car = cars[index];
   const career = g.getSave().career;
-  const controls = `<header class="dealer-heading"><h1>Dealership</h1><span class="micro">${career.owned.length} / ${all.length} collected</span></header>
+  const controls = `<header class="dealer-heading"><h1>Dealership</h1><div class="dealer-collection"><span class="micro">${career.owned.length} / ${all.length} collected</span>
+    <progress value="${career.owned.length}" max="${all.length}" aria-label="Collection progress"></progress></div></header>
     <div class="dealer-filters">${select('Class', 'className', filters.className, [['', 'All classes'], ...[...new Set(all.map((model) => model.archetype))]
       .map((id): [string, string] => [id, CLASS_NAMES[id]])], 'dealer')}
     ${select('Ownership', 'ownership', filters.ownership, [['all', 'All cars'], ['owned', 'Owned'], ['unowned', 'Unowned']], 'dealer')}
@@ -191,6 +193,7 @@ export function dealership(g: MidnightEngine, cars: VehicleDef[], index: number,
   const action = selected ? 'Equipped' : owned ? 'Equip car' : !open ? 'Locked' : affordable ? 'Buy car' : 'Insufficient credits';
   return `<section class="stage-panel dealer-panel">
     ${controls}
+    <div class="dealer-picker">${select('Model', 'model', car.id, cars.map((model) => [model.id, model.name]), 'dealer-model')}</div>
     <div class="dealer-index"><span class="micro">${CLASS_NAMES[car.archetype]} / ${String(index + 1).padStart(2, '0')} of ${String(cars.length).padStart(2, '0')}</span><div>${iconButton('Previous car', 'prev-car', 'left')}${iconButton('Next car', 'next-car', 'chevron')}</div></div>
     <h2 class="vehicle-title">${car.name}</h2><p class="vehicle-description">${car.description}</p>
     <div class="dealer-specs">${[...specifications(stats), ['Drive', car.drivetrain]].map(([label, value]) => `<div><span class="micro">${label}</span><strong>${value}</strong></div>`).join('')}</div>
@@ -259,7 +262,7 @@ export function careerScreen(engine: MidnightEngine, view: CareerView): string {
       break;
     case 'history':
       content = `<div class="career-columns"><section class="record-list"><h2>Event history</h2>${career.history.length ? career.history.map((event) =>
-        `<div><span>${RUN_MODES[event.mode].name}<small>${getVehicleDef(event.vehicle).name} · ${time(event.elapsed)}</small></span><b>${event.success ? 'Target met' : event.completed ? 'Result recorded' : 'Stopped early'}<small>+${cr(event.credits)}</small></b></div>`
+        `<div><span>${RUN_MODES[event.mode].name}<small>${getVehicleDef(event.vehicle).name} · ${time(event.elapsed)}</small></span><b>${event.disabled ? event.success ? 'Target met · Vehicle disabled' : 'Vehicle disabled' : event.success ? 'Target met' : event.completed ? 'Result recorded' : 'Stopped early'}<small>+${cr(event.credits)}</small></b></div>`
       ).join('') : '<p>Your latest completed or ended events will appear here.</p>'}</section>
       <section class="record-list"><h2>Personal records</h2>${records.length ? records.map(([key, value]) => {
         const [mode, variant] = key.split(':');

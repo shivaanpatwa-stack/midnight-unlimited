@@ -36,8 +36,8 @@ const MOVING = 8;
 export class VehicleIntegrity {
   private cfg: DamageConfig = resolveDamageConfig('arcade', 'endless');
   readonly state: DamageSnapshot = {
-    enabled: true, integrity: 100, severity: 'healthy', recovering: false, recoveryProgress: 0, recoveryRate: 0,
-    lastImpact: 0, lastImpactCategory: null, lastImpactSource: null, timeSinceImpact: 999, impactFlash: 0,
+    enabled: true, integrity: 100, severity: 'healthy', recovering: false, recoveryProgress: 0, recoveryRate: 0, recoveryEnabled: true,
+    lastImpact: 0, lastImpactCategory: null, lastImpactSource: null, lastImpactSide: 0, timeSinceImpact: 999, impactFlash: 0,
     scratchIntensity: 0, dentIntensity: 0, smokeIntensity: 0,
     lights: { headLeft: 'ok', headRight: 'ok', tail: 'ok' },
     critical: false, disabled: false, performance: { power: 1, grip: 1 },
@@ -79,9 +79,11 @@ export class VehicleIntegrity {
     s.recovering = false;
     s.recoveryProgress = 0;
     s.recoveryRate = 0;
+    s.recoveryEnabled = this.cfg.enabled && this.cfg.recoveryRate > 0;
     s.lastImpact = 0;
     s.lastImpactCategory = null;
     s.lastImpactSource = null;
+    s.lastImpactSide = 0;
     s.timeSinceImpact = 999;
     s.impactFlash = 0;
     s.disabled = false;
@@ -107,6 +109,7 @@ export class VehicleIntegrity {
   interruptRecovery(): void {
     this.stopRecovery();
     this.cleanTimer = 0;
+    this.state.recoveryProgress = 0;
   }
 
   /** Classify a contact speed (m/s) under the current rules. */
@@ -198,6 +201,7 @@ export class VehicleIntegrity {
       s.lastImpact = amount;
       s.lastImpactCategory = category;
       s.lastImpactSource = source;
+      s.lastImpactSide = side;
       s.timeSinceImpact = 0;
       s.impactFlash = Math.min(1, 0.35 + amount / 14);
       // Any real hit breaks the clean-driving streak and restarts the recovery delay.
@@ -206,6 +210,7 @@ export class VehicleIntegrity {
     if (s.recovering) this.bus.emit('damage:recovery-interrupt', { integrity: s.integrity });
     this.stopRecovery();
     this.cleanTimer = 0;
+    s.recoveryProgress = 0;
     if (s.integrity <= 0) {
       s.integrity = 0;
       s.disabled = true;
@@ -286,9 +291,9 @@ export class VehicleIntegrity {
     const prev: DamageSeverity = s.severity;
     s.severity = severityOf(i);
     s.critical = s.severity === 'critical';
-    s.scratchIntensity = clamp01((95 - i) / 55);
-    s.dentIntensity = clamp01((65 - i) / 50);
-    s.smokeIntensity = i >= 40 ? 0 : i >= 20 ? 0.12 + 0.28 * (40 - i) / 20 : 0.45 + 0.55 * clamp01((20 - i) / 19);
+    s.scratchIntensity = s.severity === 'healthy' ? 0 : clamp01((80 - i) / 56);
+    s.dentIntensity = clamp01((59 - i) / 43);
+    s.smokeIntensity = i >= 39 ? 0 : i >= 20 ? 0.45 * (39 - i) / 19 : 0.45 + 0.55 * clamp01((20 - i) / 19);
     const loss = clamp01((60 - i) / 55) * this.cfg.performancePenalty;
     s.performance.power = 1 - 0.15 * loss;
     s.performance.grip = 1 - 0.1 * loss;

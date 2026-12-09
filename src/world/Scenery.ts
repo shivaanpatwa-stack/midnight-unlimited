@@ -86,6 +86,17 @@ let library: Partial<Record<BiomeId, SceneProps>> | undefined;
 
 export function sceneryFor(biome: BiomeId): SceneProps | undefined {
   if (!library) library = {
+    highway: {
+      landmark: prop(model([cylinder(0.21, 0.68, 28), 0x656d72], [box(10, 0.62, 0.8, 0, 22.8), 0x617079],
+        [box(6.6, 1.3, 0.3, 0, 25), 0x9a704a], [box(2.7, 0.21, 0.35, 0, 26.2), 0xc6a271]), 163, 29, 19),
+      roadside: prop(model([box(0.27, 2.4, 0.29), 0x59616d], [box(0.28, 0.45, 0.30, 0, 1.76), 0xdea45f]), 20, 1.8, 2.2),
+    },
+    expressway: {
+      landmark: prop(model([box(7, 34, 7), 0x364b5d], [box(4.4, 9, 4.4, 0, 38), 0x475f70],
+        [box(7.05, .38, 7.05, 0, 32), 0x80afc7], [cylinder(0.11, 0.36, 12, 0, 47), 0x8098a6]), 99, 35, 13),
+      roadside: prop(model([box(.22, 3.4, .22), 0x566b7f], [box(1.32, .065, .16, 0, 3.5), 0x91c6db],
+        [box(.85, .54, .12, 0, 2.65), 0x3e627a]), 27, 2.9, 2.4),
+    },
     city: {
       landmark: prop(model([box(1, 8, 1, -7), 0x643943], [box(1, 8, 1, 7), 0x643943],
         [box(18, 0.55, 2, 0, 7.15), 0x9a3c40], [box(20, 0.45, 2.1, 0, 8.6), 0x513b43]), 153, 53, 10),
@@ -103,7 +114,11 @@ export function sceneryFor(biome: BiomeId): SceneProps | undefined {
       roadside: prop(model([cylinder(0.24, 0.43, 3.3), 0x656b39], [cylinder(0.18, 0.3, 1.45, 0.65, 1.9), 0x59603b],
         [box(0.85, 0.35, 0.35, 0.35, 1.2), 0x59603b], [cylinder(0.15, 1.3, 0.5), 0xc29469]), 16, 6, 18),
     },
-    mountain: { landmark: prop(peak(), 121, 73, 23), roadside: prop(chalet(), 132, 19, 10) },
+    mountain: {
+      landmark: prop(peak(false), 121, 73, 23),
+      roadside: prop(model([cylinder(.4, 1.8, 3.8, 0, 1, 0, 5), 0x5b636c],
+        [box(.18, 2.8, .18, 1.8), 0x68635c], [box(.19, .39, .19, 1.8, 2.5), 0xd2a569]), 38, 8.4, 13),
+    },
     industrial: {
       landmark: prop(model([box(1.1, 24, 1.1), 0xab7144], [box(24, 1.1, 1.4, 6, 23), 0xb17a4d],
         [box(0.14, 15, 0.14, 13, 15), 0x666b76], [box(3, 2.2, 3, 13, 7.5), 0x783d36]), 97, 47, 12),
@@ -122,7 +137,7 @@ export function sceneryFor(biome: BiomeId): SceneProps | undefined {
         [cylinder(0.4, 1.7, 1.8, 2.1, 0.3, -0.7, 6), 0x48524d]), 27, 9, 12),
       roadside: prop(evergreen(false), 13, 3.8, 13),
     },
-    snow: { landmark: prop(peak(), 123, 68, 20), roadside: prop(chalet(), 83, 13, 13) },
+    snow: { landmark: prop(peak(), 89, 57, 26), roadside: prop(chalet(), 74, 12, 11) },
     tunnels: {
       landmark: prop(model([box(8, 3.1, 10), 0x667183], [box(8.2, 0.23, 10.2, 0, 3.1), 0xa2bac2]), 85, 22, 4),
       roadside: prop(model([box(0.36, 4.1, 0.58), 0x49505c], [box(0.43, 0.18, 0.65, 0, 2.2), 0x9dcfdb],

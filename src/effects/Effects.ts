@@ -420,7 +420,7 @@ export class Effects {
    * Per-frame car effects. `vis` must have up-to-date world matrices.
    * Positions given to particle pools are absolute (render + origin).
    */
-  updateCar(dt: number, vis: VehicleVisual, ph: VehiclePhysics, origin: THREE.Vector3, wetness: number): void {
+  updateCar(dt: number, vis: VehicleVisual, ph: VehiclePhysics, origin: THREE.Vector3, wetness: number, calm: boolean): void {
     this.time += dt;
     const speed = ph.speed;
     const fx = Math.sin(ph.yaw), fz = Math.cos(ph.yaw);
@@ -430,15 +430,16 @@ export class Effects {
     this.flameLevel += ((ph.nitroActive ? 1 : 0) - this.flameLevel) * damp(ph.nitroActive ? 14 : 8, dt);
     this.nitroTime = ph.nitroActive ? this.nitroTime + dt : 0;
     // Ignition surge: ~30% longer for the first moment of a boost, settling in ~0.4 s.
-    const surge = 1 + 0.25 * Math.exp(-this.nitroTime * 6) * (ph.nitroActive ? 1 : 0);
+    const surge = 1 + (calm ? 0.06 : 0.25) * Math.exp(-this.nitroTime * 6) * (ph.nitroActive ? 1 : 0);
     const lv = this.flameLevel;
     const on = lv > 0.02;
-    this.flameMat.opacity = lv;
-    this.flameCoreMat.opacity = lv * 0.9;
-    this.flameTipMat.opacity = lv * 0.7;
+    const luminosity = lv * (calm ? 0.62 : 0.94);
+    this.flameMat.opacity = luminosity;
+    this.flameCoreMat.opacity = luminosity * 0.88;
+    this.flameTipMat.opacity = luminosity * 0.52;
     for (let i = 0; i < this.flames.length; i++) {
-      // Independent flicker per exhaust so twin pipes don't pulse in lockstep.
-      const flick = 0.85 + Math.random() * 0.3;
+      // Offset the smooth flame pulses so twin pipes retain separate shapes.
+      const flick = calm ? 0.9 : 0.98 + 0.1 * Math.sin(this.time * 24 + i * 2.4);
       const w = 1.0 + 0.4 * lv;
       const len = (0.75 + 0.55 * lv) * flick * surge; // ~1.3-1.5 m at full boost
       const f = this.flames[i];
@@ -449,13 +450,13 @@ export class Effects {
       c.scale.set(w * 0.45, w * 0.45, len * 0.5);
       const t = this.flameTips[i];
       t.visible = on;
-      t.scale.setScalar((0.38 + 0.12 * Math.random()) * (0.6 + 0.4 * lv));
+      t.scale.setScalar((0.41 + (flick - 0.98) * 0.39) * (0.6 + 0.4 * lv));
     }
     if (ph.nitroActive) {
       for (const p of vis.exhausts) {
         _w.copy(p).applyMatrix4(vis.body.matrixWorld);
         // Sparse, dim sparks: additive particles stack up fast, so keep them a subtle trail.
-        if (Math.random() < 0.6) {
+        if (Math.random() < (calm ? 0.16 : 0.52)) {
           this.glow.emit({
             x: _w.x + origin.x, y: _w.y + origin.y, z: _w.z + origin.z,
             vx: ph.vel.x * 0.8 - fx * (8 + Math.random() * 6), vy: Math.random() * 0.4, vz: ph.vel.z * 0.8 - fz * (8 + Math.random() * 6),
@@ -498,7 +499,7 @@ export class Effects {
         vz: ph.vel.z * 0.3 + (Math.random() - 0.5) * 1.6 - rz * out,
         life: sliding ? 1.3 + Math.random() * 1.1 : 0.55,
         size0: sliding ? 0.65 : 0.27, size1: sliding ? 3.4 + Math.random() * 1.8 : 0.95,
-        r: grey, g: grey, b: grey * 1.06, alpha: 0.24 * (1 - wetness * 0.6), gravity: -0.25, drag: 1.3,
+        r: grey, g: grey, b: grey * 1.06, alpha: (calm ? 0.16 : 0.25) * (1 - wetness * 0.6), gravity: -0.25, drag: 1.3,
       });
     }
 
@@ -538,11 +539,10 @@ export class Effects {
   update(dt: number, origin: THREE.Vector3, camera: THREE.Camera, carVel: THREE.Vector3, speed: number, nitro: boolean, rain: number, time: number, reducedMotion: boolean, speedEffects = true, snow = 0): void {
     this.smoke.update(dt, origin);
     this.glow.update(dt, origin);
-    this.rain.update(time, camera.position, carVel, rain);
+    this.rain.update(time, camera.position, carVel, rain * (reducedMotion ? 0.72 : 1));
     this.snow.update(time, camera.position, snow);
-    // v1.2: lines start faintly at ~110 km/h and build with speed; nitro adds more.
-    const lineIntensity = clamp((speed - 30) / 45, 0, 1) ** 1.4 * 0.75 + (nitro ? 0.35 : 0);
-    const show = !reducedMotion && speedEffects;
+    const lineIntensity = clamp((speed - 32) / 52, 0, 1) ** 1.6 * 0.66 + (nitro ? 0.25 : 0);
+    const show = !reducedMotion && speedEffects && lineIntensity > 0.01;
     this.speedLines.lines.visible = show;
     if (show) this.speedLines.update(dt, speed, Math.min(1, lineIntensity));
   }

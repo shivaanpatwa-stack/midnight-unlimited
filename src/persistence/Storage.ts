@@ -1,4 +1,10 @@
-import { AI_DIFFICULTIES, DEFAULT_SETTINGS, DIFFICULTIES, DIFFICULTY_ASSISTS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type UserSettings } from '../core/Settings';
+import { AI_DIFFICULTIES, DEFAULT_SETTINGS, DIFFICULTIES, DIFFICULTY_ASSISTS, GRAPHICS_PRESETS, HANDLING_MODES, TRAFFIC_DENSITIES, type DrivingDifficulty, type TrafficDensity, type UserSettings } from '../core/Settings';
+import { DEFAULT_PHOTO, PHOTO_ASPECTS, PHOTO_RANGES, type PhotoSettings } from '../core/PhotoFinish';
+import { STUDIO_LIGHTING_NAMES, type StudioLightingId } from '../game/StudioLighting';
+import { isDamageIntensity, isRecoveryOption } from '../game/damage/DamageConfig';
+import type { DamageIntensity, RecoveryOption } from '../game/damage/DamageTypes';
+import { TIME_OF_DAY, WEATHER, type TimeOfDay, type Weather } from '../world/Atmosphere';
+import { BIOMES, type BiomeId } from '../world/Biomes';
 import { CHALLENGES, DIVISIONS, HISTORY_LIMIT, newCareer, STARTER_IDS, type CareerData } from '../game/Career';
 import { RUN_MODES, type RunMode } from '../game/Run';
 import { COSMETICS, cosmeticItems, defaultCustomization, mergeCustomization, type CustomizationConfig } from '../vehicles/Customization';
@@ -9,23 +15,46 @@ import { ACTIONS, BINDINGS_VERSION } from '../input/InputManager';
  * Save slot. `?save=<name>` in the URL selects an isolated slot (used for testing so a
  * player's real save is never touched). Without it the normal save key is used.
  */
-function saveKey(): string {
-  const slot = new URLSearchParams(location.search).get('save');
-  return slot && /^[\w-]{1,40}$/.test(slot) ? `midnight-unlimited:save:${slot}` : 'midnight-unlimited:save';
+function saveKey(): string | null {
+  const slots = new URLSearchParams(location.search).getAll('save');
+  if (!slots.length) return 'midnight-unlimited:save';
+  const slot = slots[0];
+  // These suffixes belong to the normal save or its legacy intro preference.
+  if (slots.length !== 1 || !/^[\w-]{1,40}$/.test(slot) || slot === 'backup' || slot === 'intro-v1') return null;
+  return `midnight-unlimited:save:${slot}`;
 }
 const KEY = saveKey();
-const BACKUP_KEY = KEY + ":backup";
 /**
  * v4 (1.2): driving assists, sensitivity, difficulty, audio mix, effects toggles.
  * v5 (1.2): records by track/day, rival ladder, championship progress, titles.
  * v6: per-car cosmetics and mastery, event history, division rewards and trophies.
  * v7 (1.3): integrity stats (longest clean-driving streak, vehicles disabled). Older saves start at 0.
+ * v8 (1.3 integration): portable intro, Garage lighting, Photo Mode and Custom Run preferences.
  */
-export const VERSION = 7;
+export const VERSION = 8;
+
+export interface RunPreferences {
+  environment: BiomeId | '';
+  weather: Weather;
+  timeOfDay: TimeOfDay;
+  cycleTime: boolean;
+  traffic: TrafficDensity | '';
+  drivingDifficulty: DrivingDifficulty | '';
+  damage: DamageIntensity;
+  recovery: RecoveryOption;
+}
+
+export interface PlayerPreferences {
+  intro: boolean;
+  studioLighting: StudioLightingId;
+  photo: PhotoSettings;
+  customRun: RunPreferences;
+}
 
 export interface SaveData {
   version: number;
   settings: UserSettings;
+  preferences: PlayerPreferences;
   selectedVehicle: string;
   customization: Record<string, CustomizationConfig>;
   bindings: Record<string, string[]> | null;
@@ -44,10 +73,17 @@ export interface SaveData {
   };
 }
 
-function defaults(): SaveData {
+function defaults(intro = true): SaveData {
   return {
     version: VERSION,
     settings: { ...DEFAULT_SETTINGS, reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches },
+    preferences: {
+      intro, studioLighting: 'dark', photo: { ...DEFAULT_PHOTO },
+      customRun: {
+        environment: '', weather: 'dynamic', timeOfDay: 'midnight', cycleTime: false, traffic: '',
+        drivingDifficulty: '', damage: 'standard', recovery: 'standard',
+      },
+    },
     selectedVehicle: STARTER_IDS[0],
     customization: {},
     bindings: null,
@@ -60,10 +96,11 @@ function defaults(): SaveData {
 const nonnegative = (value: unknown, fallback = 0) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1e12, value)) : fallback;
 
-function decode(raw: string): SaveData {
+function decode(raw: string, legacyIntro: boolean): SaveData {
   const save = JSON.parse(raw) as Partial<SaveData> | null;
-  if (!save || typeof save.version !== 'number' || save.version < 1 || save.version > VERSION) throw new Error('Unsupported Midnight save file.');
-  const data = defaults();
+  if (!save || !Number.isInteger(save.version) || save.version! < 1 || save.version! > VERSION) throw new Error('Unsupported Midnight save file.');
+  const version = save.version!;
+  const data = defaults(legacyIntro);
   const s = save.settings;
   if (s && Object.hasOwn(GRAPHICS_PRESETS, s.quality)) {
     const preset = GRAPHICS_PRESETS[s.quality];
@@ -97,6 +134,27 @@ function decode(raw: string): SaveData {
   for (const key of ['musicVolume', 'ambienceVolume'] as const) data.settings[key] = Math.min(1, nonnegative(s?.[key], data.settings[key]));
   if (s && AI_DIFFICULTIES.includes(s.aiDifficulty)) data.settings.aiDifficulty = s.aiDifficulty;
 
+  const p = save.preferences;
+  const prefs = data.preferences;
+  if (typeof p?.intro === 'boolean') prefs.intro = p.intro;
+  if (p?.studioLighting && Object.hasOwn(STUDIO_LIGHTING_NAMES, p.studioLighting)) prefs.studioLighting = p.studioLighting;
+  if (p?.photo?.aspect && Object.hasOwn(PHOTO_ASPECTS, p.photo.aspect)) prefs.photo.aspect = p.photo.aspect;
+  for (const key of Object.keys(PHOTO_RANGES) as (keyof typeof PHOTO_RANGES)[]) {
+    const value = p?.photo?.[key];
+    const [min, max] = PHOTO_RANGES[key];
+    if (typeof value === 'number' && Number.isFinite(value)) prefs.photo[key] = Math.max(min, Math.min(max, value));
+  }
+  const run = p?.customRun;
+  const custom = prefs.customRun;
+  if (run?.environment && Object.hasOwn(BIOMES, run.environment)) custom.environment = run.environment;
+  if (run?.traffic && Object.hasOwn(TRAFFIC_DENSITIES, run.traffic)) custom.traffic = run.traffic;
+  if (run?.weather && Object.hasOwn(WEATHER, run.weather)) custom.weather = run.weather;
+  if (run?.timeOfDay && Object.hasOwn(TIME_OF_DAY, run.timeOfDay)) custom.timeOfDay = run.timeOfDay;
+  if (typeof run?.cycleTime === 'boolean') custom.cycleTime = run.cycleTime;
+  if (run?.drivingDifficulty && DIFFICULTIES.includes(run.drivingDifficulty)) custom.drivingDifficulty = run.drivingDifficulty;
+  if (isDamageIntensity(run?.damage ?? '')) custom.damage = run!.damage;
+  if (isRecoveryOption(run?.recovery ?? '')) custom.recovery = run!.recovery;
+
   for (const key of Object.keys(data.stats) as (keyof SaveData['stats'])[]) data.stats[key] = nonnegative(save.stats?.[key]);
   for (const car of VEHICLES) {
     const custom = save.customization?.[car.id];
@@ -126,7 +184,7 @@ function decode(raw: string): SaveData {
       const trophies = Math.floor(nonnegative(career.trophies?.[division]));
       if (trophies > 0) data.career.trophies[division] = trophies;
     }
-    if (save.version < 6 && data.career.titles > 0) data.career.trophies.rookie = data.career.titles;
+    if (version < 6 && data.career.titles > 0) data.career.trophies.rookie = data.career.titles;
     if (Array.isArray(career.promotionRewards)) data.career.promotionRewards = DIVISIONS.filter((division) => career.promotionRewards.includes(division));
     for (const car of VEHICLES) {
       const entry = career.mastery?.[car.id];
@@ -144,6 +202,7 @@ function decode(raw: string): SaveData {
           mode: event.mode as RunMode, vehicle: event.vehicle, elapsed: nonnegative(event.elapsed),
           credits: Math.round(nonnegative(event.credits)), score: Math.round(nonnegative(event.score)),
           success: event.success === true, completed: event.completed === true,
+          disabled: event.disabled === true || undefined,
         }];
       });
     }
@@ -156,7 +215,7 @@ function decode(raw: string): SaveData {
       data.career.championship = { round: ch.round, points, division: DIVISIONS.includes(ch.division!) ? ch.division : 'rookie', challengeId, history: Array.isArray(ch.history) ? ch.history.filter((h: unknown) => typeof h === 'string').slice(0, 8) : [] };
     }
   }
-  if (save.version === 1) {
+  if (version === 1) {
     for (const car of VEHICLES) {
       if ((save.selectedVehicle === car.id || data.customization[car.id]) && !data.career.owned.includes(car.id)) data.career.owned.push(car.id);
     }
@@ -180,11 +239,13 @@ export class Storage {
 
   constructor() {
     this.data = defaults();
+    if (!KEY) return;
     try {
+      this.data.preferences.intro = localStorage.getItem(KEY + ':intro-v1') !== 'off';
       const raw = localStorage.getItem(KEY);
       if (raw) {
         this.preserveNewer = Number(JSON.parse(raw)?.version) > VERSION;
-        this.data = decode(raw);
+        this.data = decode(raw, this.data.preferences.intro);
         this.lastGood = raw;
         return;
       }
@@ -193,9 +254,9 @@ export class Storage {
     }
     if (this.preserveNewer) return;
     try {
-      const backup = localStorage.getItem(BACKUP_KEY);
+      const backup = localStorage.getItem(KEY + ':backup');
       if (backup) {
-        this.data = decode(backup);
+        this.data = decode(backup, this.data.preferences.intro);
         this.lastGood = backup;
       }
     } catch {
@@ -204,11 +265,11 @@ export class Storage {
   }
 
   save(): void {
-    if (this.preserveNewer) return;
+    if (!KEY || this.preserveNewer) return;
     try {
       const next = this.export();
       if (next === this.lastGood) return;
-      if (this.lastGood) localStorage.setItem(BACKUP_KEY, this.lastGood);
+      if (this.lastGood) localStorage.setItem(KEY + ':backup', this.lastGood);
       localStorage.setItem(KEY, next);
       this.lastGood = next;
     } catch {
@@ -221,7 +282,7 @@ export class Storage {
   }
 
   import(raw: string): void {
-    const decoded = decode(raw);
+    const decoded = decode(raw, this.data.preferences.intro);
     if (this.preserveNewer) throw new Error('The current save was made by a newer version of the game.');
     this.data = decoded;
     this.save();

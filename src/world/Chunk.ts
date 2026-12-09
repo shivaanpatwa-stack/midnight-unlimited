@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Rng, clamp } from '../core/rng';
 import { BIOMES, makeBlend } from './Biomes';
 import { sceneryFor, snowyTree } from './Scenery';
+import { ROUTE_ART } from './RouteArt';
 import { BARRIER, CHUNK_LENGTH, CHUNK_SAMPLES, LANE_WIDTH, ROAD_HALF, Road, STEP, type ChunkInfo, type RoadSample } from './Road';
 import type { WorldMaterials } from './Materials';
 
@@ -367,7 +368,7 @@ export class Chunk {
     const ground = new THREE.Color();
     const groundFar = new THREE.Color();
     const barrierCol = new THREE.Color(0x55565c);
-    const reflector = new THREE.Color(0xd09040).multiplyScalar(1.6);
+    const reflector = new THREE.Color();
     const tunnelWall = new THREE.Color(info.biome === 'tunnels' ? 0x618090 : 0x958d80);
     const tunnelCeil = new THREE.Color(0x40434a);
     const elevatedChunk = info.elevated;
@@ -384,7 +385,12 @@ export class Chunk {
       const blend = road.zones.blendAt(smp.s, groundBlend);
       ground.set(BIOMES[blend.secondary].groundColor).lerp(groundFar.set(BIOMES[blend.dominant].groundColor), blend.weight);
       const dune = (blend.dominant === 'desert' ? blend.weight : blend.secondary === 'desert' ? 1 - blend.weight : 0);
-      groundFar.copy(ground).multiplyScalar(0.69);
+      const dominantArt = ROUTE_ART[blend.dominant], secondaryArt = ROUTE_ART[blend.secondary];
+      const groundVariation = 0.97 + 0.12 * Math.sin(smp.s * 0.033) + 0.07 * Math.cos(smp.s * 0.128);
+      ground.multiplyScalar(groundVariation * (secondaryArt.groundLift + (dominantArt.groundLift - secondaryArt.groundLift) * blend.weight));
+      reflector.setHex(secondaryArt.rail).lerp(groundFar.setHex(dominantArt.rail), blend.weight);
+      reflector.multiplyScalar(1.12 + 0.44 * (0.5 + 0.5 * Math.cos(smp.s * Math.PI / 24)));
+      groundFar.copy(ground).multiplyScalar(0.70);
       const at = (d: number, y: number, rib: Ribbon, c: number) => rib.set(r, c, px + rx * d, y, pz + rz * d);
 
       // Road surface

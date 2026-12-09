@@ -102,6 +102,7 @@ export interface RunDamageSummary {
   recovered: number;
   /** Longest clean-driving streak (m). */
   bestClean: number;
+  cleanRecord: boolean;
   /** Credits awarded for finishing without taking damage (0 if none). */
   flawlessBonus: number;
 }

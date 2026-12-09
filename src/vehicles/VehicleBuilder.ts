@@ -1,3 +1,5 @@
+import type { DamageSnapshot, LightState } from '../game/damage/DamageTypes';
+import { applyPaintFinish, brushedMetalTexture, rubberTreadTexture } from './SurfaceFinishes';
 /**
  * Procedural vehicles. The body and greenhouse come from BodyGen (smooth lofted
  * surfaces with real wheel arches); lights, grilles and vents are projected onto
@@ -51,6 +53,7 @@ function decals(): THREE.CanvasTexture {
 interface DecalSpec {
   geo: THREE.BufferGeometry;
   kind: 'head' | 'tail' | 'grille' | 'intake' | 'vent' | 'louvre' | 'plate';
+  lamp: number;
 }
 
 interface Layout {
@@ -76,7 +79,7 @@ function layoutDetails(s: BodySampler, body: THREE.Mesh, glass: THREE.Mesh | nul
   const add = (kind: DecalSpec['kind'], target: THREE.Vector3, dir: THREE.Vector3, w: number, h: number, flip = false, up = UP, seg: [number, number] = [10, 5], tg = targets) => {
     const d = dir.clone().normalize();
     const geo = projectDecal(tg, target.clone().addScaledVector(d, -1.2), d, up, w, h, seg[0], seg[1], kind === 'head' || kind === 'tail' ? 0.008 : 0.005, flip);
-    if (geo) out.decals.push({ geo, kind });
+    if (geo) out.decals.push({ geo, kind, lamp: lampIndex(target.x) });
     return geo;
   };
   const surfaceZ = (x: number, y: number, front: boolean): number => {
@@ -134,7 +137,7 @@ function layoutDetails(s: BodySampler, body: THREE.Mesh, glass: THREE.Mesh | nul
     for (const sd of [-1, 1]) {
       parts.push(box(0.36, 0.11, 0.24, sd * W * 0.3, y + 0.035, z, -0.05));
       const lens = new THREE.PlaneGeometry(0.32, 0.085).translate(sd * W * 0.3, y + 0.04, z + 0.123);
-      out.decals.push({ geo: lens, kind: 'head' });
+      out.decals.push({ geo: lens, kind: 'head', lamp: lampIndex(sd) });
       add('head', V(sd * W * 0.3, b.clearance + 0.25, L2), V(-sd * 0.2, 0, -1), 0.34, 0.07, sd < 0);
     }
     out.pods = merge(parts);
@@ -236,6 +239,15 @@ export interface WheelRig {
   base: THREE.Vector3;
 }
 
+// The car faces +Z, so the driver's left is +X in the model.
+const lampIndex = (x: number): number => x > 0 ? 0 : x < 0 ? 1 : 2;
+
+function lampOutput(state: LightState | undefined, blink: boolean): number {
+  if (state === 'broken') return 0;
+  if (state === 'flicker') return blink ? 0.1 : 0.68;
+  return 1;
+}
+
 export class VehicleVisual {
   readonly root = new THREE.Group();
   /** Sprung mass: receives pitch/roll/bob. */
@@ -249,10 +261,10 @@ export class VehicleVisual {
   private paint: THREE.MeshPhysicalMaterial;
   private secondary: THREE.MeshPhysicalMaterial;
   private glass: THREE.MeshPhysicalMaterial;
-  private headMats: THREE.MeshBasicMaterial[] = [];
+  private readonly headMats: THREE.MeshBasicMaterial[][] = [[], [], []];
   private tailMat: THREE.MeshBasicMaterial;
   private rimMat: THREE.MeshStandardMaterial;
-  private glowHeadMat: THREE.SpriteMaterial;
+  private readonly glowHeadMats: THREE.SpriteMaterial[];
   private glowTailMat: THREE.SpriteMaterial;
   private underglow: THREE.Mesh;
   private underglowMat: THREE.MeshBasicMaterial;
@@ -272,6 +284,8 @@ export class VehicleVisual {
   private graphicColor = { value: new THREE.Color() };
   private flakeUniform = { value: 1 };
   private headColor = new THREE.Color();
+  private readonly lampLevels = [1.15, 1.15, 1.15];
+  private readonly cosmeticWear = { value: new THREE.Vector3() };
 
   constructor(shape: BodyShape, shadows: boolean) {
     this.shape = shape;
@@ -281,7 +295,9 @@ export class VehicleVisual {
     this.root.add(this.body);
 
     // ---- materials ----
-    this.paint = new THREE.MeshPhysicalMaterial({ color: 0x2255ff, metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.8 });
+    this.paint = new THREE.MeshPhysicalMaterial({ color: 0x2255ff, metalness: 0.6, roughness: 0.36, clearcoat: 0.86, clearcoatRoughness: 0.15, envMapIntensity: 1.34 });
+    this.paint.iridescenceIOR = 1.43;
+    this.paint.iridescenceThicknessRange = [140, 330];
     const seams = s.seams;
     this.paint.onBeforeCompile = (shader) => {
       shader.uniforms.uLivery = this.liveryUniform;
@@ -290,6 +306,7 @@ export class VehicleVisual {
       shader.uniforms.uBadge = { value: decals() };
       shader.uniforms.uBelt = { value: b.beltH };
       shader.uniforms.uFlake = this.flakeUniform;
+      shader.uniforms.uCosmeticWear = this.cosmeticWear;
       shader.uniforms.uSeams = { value: new THREE.Vector4(seams.doorF, seams.doorM, seams.doorR, seams.hood) };
       shader.uniforms.uSeams2 = { value: new THREE.Vector4(seams.trunk, b.clearance + 0.1, b.width * 0.36, s.L2) };
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPanel; varying vec3 vLocalNormal;')
@@ -298,7 +315,7 @@ export class VehicleVisual {
         varying vec3 vPanel; varying vec3 vLocalNormal;
         uniform float uLivery; uniform float uDecal; uniform float uBelt; uniform float uFlake;
         uniform vec4 uSeams; uniform vec4 uSeams2;
-        uniform vec3 uGraphic; uniform sampler2D uBadge;
+        uniform vec3 uGraphic; uniform sampler2D uBadge; uniform vec3 uCosmeticWear;
         float seamLine(float d) { float w = fwidth(d) * 1.2 + 0.0025; return 1.0 - smoothstep(w * 0.5, w, abs(d)); }
         float hash3(vec3 p) { return fract(sin(dot(floor(p), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -331,21 +348,35 @@ export class VehicleVisual {
           float boot = topFace * step(vPanel.z, uSeams2.x + 0.01) * max(seamLine(vPanel.z - uSeams2.x), seamLine(abs(vPanel.x) - uSeams2.z) * step(-uSeams2.w + 0.2, vPanel.z));
           // Door handle recess.
           float handle = side * step(abs(vPanel.z - (uSeams.z + 0.2)), 0.07) * step(abs(vPanel.y - (uBelt - 0.09)), 0.012);
-          diffuseColor.rgb *= 1.0 - 0.85 * max(max(gap, max(hood, boot)), handle * 0.8);`)
+          diffuseColor.rgb *= 1.0 - 0.65 * max(max(gap, max(hood, boot)), handle * 0.8);
+          if (uCosmeticWear.y > 0.0) {
+            vec2 impact = vec2(vPanel.y - (uBelt - 0.13), abs(vPanel.z) - uSeams2.w * 0.59);
+            float impactMask = 1.0 - smoothstep(0.23, 1.0, length(impact / vec2(0.31, uSeams2.w * 0.46)));
+            float damagedSide = smoothstep(0.02, 0.43, vPanel.x * uCosmeticWear.x);
+            impactMask *= max(damagedSide, 0.36 + uCosmeticWear.z * 0.34);
+            float scratches = pow(0.5 + 0.5 * sin(impact.x * 137.0 + vPanel.z * 24.0), 13.0);
+            float dentEdge = smoothstep(-0.16, 0.14, impact.y + impact.x * 0.8);
+            diffuseColor.rgb *= 1.0 - impactMask * uCosmeticWear.z * 0.53 * dentEdge;
+            diffuseColor.rgb += vec3(0.19, 0.17, 0.15) * scratches * impactMask * uCosmeticWear.y;
+          }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor + uFlake * (hash3(vPanel * 1400.0) - 0.5) * 0.06, 0.02, 1.0);`);
+          if (uFlake > 0.0) {
+            vec3 footprint = fwidth(vPanel) * 510.0;
+            float flakeAA = 1.0 - smoothstep(0.62, 1.55, max(footprint.x, max(footprint.y, footprint.z)));
+            roughnessFactor = clamp(roughnessFactor + uFlake * flakeAA * (hash3(vPanel * 510.0) - 0.5) * 0.095, 0.02, 1.0);
+          }`);
     };
-    this.secondary = new THREE.MeshPhysicalMaterial({ color: 0x111111, metalness: 0.25, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 1.2 });
+    this.secondary = new THREE.MeshPhysicalMaterial({ color: 0x111111, metalness: 0.34, roughness: 0.41, clearcoat: 0.58, clearcoatRoughness: 0.18, envMapIntensity: 1.15 });
     const weave = carbonTexture();
     weave.repeat.set(9, 9);
     this.secondary.map = weave;
-    this.glass = new THREE.MeshPhysicalMaterial({ color: 0x0a0d14, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.8, envMapIntensity: 2.4, specularIntensity: 1 });
+    this.glass = new THREE.MeshPhysicalMaterial({ color: 0x0a0d14, metalness: 0, roughness: 0.14, transparent: true, opacity: 0.8, envMapIntensity: 1.85, specularIntensity: 0.9, clearcoat: 0.38, clearcoatRoughness: 0.13 });
     this.tailMat = new THREE.MeshBasicMaterial({ map: taillightTexture(b.taillights), transparent: true, alphaTest: 0.3 });
-    this.rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.92, roughness: 0.22, envMapIntensity: 1.6, side: THREE.DoubleSide });
+    this.rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.86, roughness: 0.34, envMapIntensity: 1.34, side: THREE.DoubleSide });
     const trim = new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.45, metalness: 0.2 });
     const well = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.95 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce4, metalness: 1, roughness: 0.12, envMapIntensity: 2 });
-    const carbon = new THREE.MeshPhysicalMaterial({ color: 0x2a2b30, map: weave, metalness: 0.3, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 });
+    const carbon = new THREE.MeshPhysicalMaterial({ color: 0x2a2b30, map: weave, metalness: 0.35, roughness: 0.41, clearcoat: 0.65, clearcoatRoughness: 0.18 });
     const interior = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.85, side: THREE.BackSide });
     const seatMat = new THREE.MeshStandardMaterial({ color: 0x1b1c21, roughness: 0.9 });
 
@@ -395,16 +426,17 @@ export class VehicleVisual {
     const grilleMat = (style: string) => new THREE.MeshStandardMaterial({ map: grilleTexture(style), alphaTest: 0.5, roughness: 0.45, metalness: style === 'split' ? 0.85 : 0.35, envMapIntensity: 1.3 });
     const grouped = new Map<string, THREE.BufferGeometry[]>();
     for (const d of lay.decals) {
-      const list = grouped.get(d.kind) ?? [];
+      const group = d.kind === 'head' ? `head:${d.lamp}` : d.kind;
+      const list = grouped.get(group) ?? [];
       list.push(d.geo);
-      grouped.set(d.kind, list);
+      grouped.set(group, list);
     }
     for (const [kind, geos] of grouped) {
       const g = mergeGeometries(geos.map((x) => (x.index ? x.toNonIndexed() : x)))!;
       let mat: THREE.Material;
-      if (kind === 'head') {
+      if (kind.startsWith('head:')) {
         const m = new THREE.MeshBasicMaterial({ map: headlightTexture(b.headlights), transparent: true, alphaTest: 0.3 });
-        this.headMats.push(m);
+        this.headMats[Number(kind.at(-1))].push(m);
         mat = m;
       } else if (kind === 'tail') mat = this.tailMat;
       else if (kind === 'plate') {
@@ -452,10 +484,11 @@ export class VehicleVisual {
       this.body.add(h, new THREE.Mesh(m.glass, mirrorGlass));
     }
     // Lights glow sprites (kept subtle: the textured lenses carry the look).
-    this.glowHeadMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xddeeff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.38 });
+    const headGlow = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xddeeff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.38 });
+    this.glowHeadMats = [headGlow, headGlow.clone(), headGlow.clone()];
     this.glowTailMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff2018, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.4 });
     for (const p of lay.headPos) {
-      const sp = new THREE.Sprite(this.glowHeadMat);
+      const sp = new THREE.Sprite(this.glowHeadMats[lampIndex(p.x)]);
       sp.position.copy(p).add(V(0, 0, 0.12));
       sp.scale.setScalar(0.32);
       this.body.add(sp);
@@ -520,19 +553,22 @@ export class VehicleVisual {
       // Bar of four auxiliary lamps in front of the grille; lenses follow the headlight colour.
       const yB = b.noseH - 0.15, zB = s.L2 + 0.05;
       const pod: THREE.BufferGeometry[] = [box(W * 0.74, 0.03, 0.035, 0, yB - 0.085, zB - 0.03)];
-      const lens: THREE.BufferGeometry[] = [];
+      const lenses: THREE.BufferGeometry[][] = [[], []];
       for (const f of [-0.3, -0.1, 0.1, 0.3]) {
         pod.push(new THREE.CylinderGeometry(0.075, 0.068, 0.08, 18).rotateX(Math.PI / 2).translate(f * W, yB, zB));
-        lens.push(new THREE.CircleGeometry(0.063, 18).translate(f * W, yB, zB + 0.041));
-        const sp = new THREE.Sprite(this.glowHeadMat);
+        const lamp = lampIndex(f);
+        lenses[lamp].push(new THREE.CircleGeometry(0.063, 18).translate(f * W, yB, zB + 0.041));
+        const sp = new THREE.Sprite(this.glowHeadMats[lamp]);
         sp.position.set(f * W, yB, zB + 0.1);
         sp.scale.setScalar(0.22);
         this.body.add(sp);
       }
       this.body.add(new THREE.Mesh(merge(pod), trim));
-      const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
-      this.headMats.push(lensMat);
-      this.body.add(new THREE.Mesh(merge(lens), lensMat));
+      for (let lamp = 0; lamp < lenses.length; lamp++) {
+        const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
+        this.headMats[lamp].push(lensMat);
+        this.body.add(new THREE.Mesh(merge(lenses[lamp]), lensMat));
+      }
     }
     if (st.mudflaps) {
       const flaps: THREE.BufferGeometry[] = [];
@@ -595,7 +631,7 @@ export class VehicleVisual {
 
     // Exhaust tips: polished outer pipe and a dark inner.
     this.exhausts = lay.exhausts;
-    const tipMat = this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.25, side: THREE.DoubleSide });
+    const tipMat = this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 0.88, roughness: 0.44, roughnessMap: brushedMetalTexture(), side: THREE.DoubleSide });
     const sootMat = new THREE.MeshBasicMaterial({ color: 0x060606 });
     const big = b.exhaust === 'center' || b.exhaust === 'quad' ? 0.042 : 0.05;
     for (const p of this.exhausts) {
@@ -636,8 +672,8 @@ export class VehicleVisual {
     this.root.add(this.underglow);
 
     // ---- wheels (on the root: unsprung) ----
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.88, metalness: 0 });
-    const discMat = new THREE.MeshStandardMaterial({ color: 0x8a8d94, metalness: 0.9, roughness: 0.42 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x151619, roughness: 0.91, bumpMap: rubberTreadTexture(), bumpScale: 0.012, metalness: 0 });
+    const discMat = new THREE.MeshStandardMaterial({ color: 0xa2a5ab, metalness: 0.87, roughness: 0.53, roughnessMap: brushedMetalTexture() });
     const hatMat = new THREE.MeshStandardMaterial({ color: 0x2a2b30, metalness: 0.6, roughness: 0.5 });
     const caliperMat = new THREE.MeshPhysicalMaterial({ color: st.caliper ?? 0xc0202a, roughness: 0.35, clearcoat: 1, metalness: 0.1 });
     const brakes = brakeGeometries(b.wheelRadius);
@@ -686,33 +722,17 @@ export class VehicleVisual {
     this.config = c;
     this.paint.color.set(c.primaryColor);
     this.secondary.color.set(c.secondaryColor);
-    switch (c.finish) {
-      case 'gloss':
-        Object.assign(this.paint, { metalness: 0.04, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 });
-        this.flakeUniform.value = 0;
-        break;
-      case 'metallic':
-        Object.assign(this.paint, { metalness: 0.72, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 0 });
-        this.flakeUniform.value = 1;
-        break;
-      case 'matte':
-        Object.assign(this.paint, { metalness: 0.12, roughness: 0.72, clearcoat: 0, clearcoatRoughness: 1, sheen: 0 });
-        this.flakeUniform.value = 0;
-        break;
-      case 'pearl':
-        Object.assign(this.paint, { metalness: 0.45, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 1, sheenRoughness: 0.4 });
-        this.paint.sheenColor.set(0xbfd8ff);
-        this.flakeUniform.value = 0.6;
-        break;
-    }
+    this.flakeUniform.value = applyPaintFinish(this.paint, c.finish);
     if (!prev || prev.finish !== c.finish) this.paint.needsUpdate = true;
     this.liveryUniform.value = LIVERIES.indexOf(c.livery);
     this.decalUniform.value = DECALS.indexOf(c.decal);
     this.graphicColor.value.set(c.secondaryColor);
     this.rimMat.color.set(c.wheelColor);
     this.headColor.set(c.headlightColor);
-    for (const m of this.headMats) m.color.copy(this.headColor).multiplyScalar(1.5);
-    this.glowHeadMat.color.set(c.headlightColor);
+    for (let lamp = 0; lamp < this.headMats.length; lamp++) {
+      for (const material of this.headMats[lamp]) material.color.copy(this.headColor).multiplyScalar(this.lampLevels[lamp]);
+      this.glowHeadMats[lamp].color.copy(this.headColor);
+    }
     this.headlightSpot.color.set(c.headlightColor);
     // Tint: darker and less see-through as tint rises; interior stays faintly visible.
     this.glass.opacity = 0.55 + 0.4 * c.windowTint;
@@ -796,17 +816,38 @@ export class VehicleVisual {
       const mat = mesh.material;
       if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) if (!m.userData.shared) mats.add(m);
     });
+    for (const material of this.glowHeadMats) mats.add(material);
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     this.plateMap?.dispose();
     this.headlightSpot.shadow?.map?.dispose();
   }
 
-  setLights(brake: number, headlightsOn = true): void {
-    const k = 1.15 + brake * 2.4;
+  /** Shading only. The showroom clears wear when it reuses a driving model. */
+  setIntegrityAppearance(snapshot?: Readonly<DamageSnapshot>): void {
+    this.cosmeticWear.value.set(-(snapshot?.lastImpactSide ?? 0), snapshot?.scratchIntensity ?? 0, snapshot?.dentIntensity ?? 0);
+  }
+
+  setLights(brake: number, headlightsOn = true, lights?: Readonly<DamageSnapshot['lights']>, time = 0, steady = true): void {
+    const flicker = !steady && Math.sin(time * 31) * Math.sin(time * 13.1) < -0.48;
+    const left = lampOutput(lights?.headLeft, flicker);
+    const right = lampOutput(lights?.headRight, flicker);
+    const tail = lampOutput(lights?.tail, flicker);
+    const k = (1.15 + brake * 2.4) * Math.max(0.13, tail);
     this.tailMat.color.setRGB(k, k, k);
-    this.glowTailMat.opacity = 0.3 + brake * 0.45;
-    this.headlightSpot.visible = headlightsOn;
+    this.glowTailMat.opacity = (0.3 + brake * 0.45) * tail;
+    const level = headlightsOn ? 1.6 : 0.94;
+    for (let lamp = 0; lamp < this.headMats.length; lamp++) {
+      const output = lamp === 0 ? left : lamp === 1 ? right : (left + right) / 2;
+      const brightness = level * Math.max(0.12, output);
+      if (brightness !== this.lampLevels[lamp]) {
+        this.lampLevels[lamp] = brightness;
+        for (const material of this.headMats[lamp]) material.color.copy(this.headColor).multiplyScalar(brightness);
+      }
+      this.glowHeadMats[lamp].opacity = headlightsOn ? 0.27 * output : 0;
+    }
+    this.headlightSpot.visible = headlightsOn && left + right > 0;
+    this.headlightSpot.intensity = 75 * (left + right) / 2;
   }
 
   setUnderglowPulse(t: number): void {

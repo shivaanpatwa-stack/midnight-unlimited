@@ -1,16 +1,16 @@
-# MIDNIGHT // UNLIMITED — Beyond Midnight handoff
+# MIDNIGHT // UNLIMITED handoff
 
-Beyond Midnight is the v1.2 local expansion of the browser arcade racer. It includes
-24 fictional vehicles, 17 modes, and twelve selectable environments, including all
-ten requested environments and two retained routes.
+Limit Break v1.3 integrates vehicle damage and recovery with the redesigned showroom,
+driving HUD, results and Photo Mode. It includes 24 fictional vehicles, 17 modes and 12
+selectable environments. See [Limit Break integration](#13-limit-break-integration)
+for the current branch and [development progress](DEVELOPMENT_PROGRESS.md) for QA.
 
-- Run locally with `npm run dev`. Vite prints the local address.
+- Run the integration preview with `npm run dev -- --host 127.0.0.1 --port 5190 --strictPort`.
 - Run `npm run build` for TypeScript validation and the static site in `dist/`.
 - The existing GitHub Pages workflow and `/midnight-unlimited/` build path remain in place.
 
-The branch is `v1.2-expansion`. Checkpoint `1b76f6f` is intact and the new work
-is local and uncommitted. Owner approval is required before committing, pushing, merging
-or deploying. Section 12 documents the current expansion. Sections 1–11 retain
+The local branch is `v1.3-integration`. The two parent commits are `5d83b4b` (gameplay)
+and `12832b1` (visuals). The owner will approve the merge commit. Sections 1–12 retain
 architecture and earlier release notes.
 
 Stack: Three.js 0.187, TypeScript, Vite 8, Rapier 3D (compat/WASM), Web Audio, LocalStorage.
@@ -426,3 +426,65 @@ The production build and GitHub Pages base-path check passed. Final Chrome timin
 and the tested scenarios are recorded in `DEVELOPMENT_PROGRESS.md`. The persistent
 QA folder is `~/Downloads/Midnight Unlimited Beyond Midnight QA/`, containing
 116 screenshots, contact sheets and the measured performance JSON.
+
+## 13. Limit Break integration
+
+### Contributions and merge resolution
+
+- Claude implemented 0–100% player integrity, AI rival integrity, collision damage,
+  difficulty and Custom Run tuning, recovery, performance penalties, disabled runs,
+  clean streaks, flawless bonuses, records and save v7. See [Gameplay handoff](GAMEPLAY_HANDOFF.md).
+- Codex implemented the 2.25-second intro, live showroom home, five Garage studios,
+  seven camera views and inspection hotspots, surfaces for all 24 cars, dealership
+  controls, art direction for all 12 routes, camera and nitro improvements, revised HUD
+  and results, and Photo Mode grading and export. See [Visual handoff](VISUAL_HANDOFF.md).
+- `Game.ts` combines the live damage model and collision handling with the visual branch's
+  camera, reduced-motion, effects, weather, studio and Photo Mode paths. `main.ts` mounts
+  the cinematic and the redesigned HUD. `Menus.ts` keeps the new presentation, displays
+  the authoritative run result, and retains the Custom Run controls and next-round action.
+- `EngineAPI.ts` exposes one damage snapshot through `getDamage()`, plus the existing
+  `damage:*` events and `getResult()`. The temporary HUD and the mock adapter are removed.
+
+### Runtime behavior
+
+- The fixed-step model owns all integrity, recovery, tiers and consequences. The HUD
+  shows the model's rounded percentage, recent impact, clean-driving wait or recovery rate,
+  and critical state. Minimal HUD shows critical damage and active recovery. HUD Off hides it.
+- The render path applies scratch and dent shading to the car's existing paint shader.
+  Damage intensity and impact side come from the live snapshot. Individual lamp clusters
+  use the live lamp states. One shared road beam retains visibility at night. Bonnet smoke
+  uses the existing bounded particle pool. Wear fades with recovery, and showroom reuse
+  clears the damage appearance.
+- Wall and traffic contacts retain one physics-driven camera impulse. The damage event
+  adds bounded rumble feedback and the obstacle-only camera impulse. Camera shake and
+  speed effects follow user preferences, and reduced motion steadies damaged lamps.
+- Restart begins at 100%. A disabled event stops in the fixed step, preserves its valid
+  score and records, and opens Results once. Championship DNFs score zero points and advance
+  the round. Drift and Stunt preserve a target already banked when the car becomes disabled.
+
+### Save v8
+
+`Storage.ts` reads saves v1–v8. The v7 clean-streak and disabled-run stats carry forward.
+The v6 visual branch stored the opening preference in a per-slot `:intro-v1` key.
+Version 8 reads that fallback and carries the preference into exported JSON, alongside
+the Garage lighting selection, Photo Mode controls and Custom Run options. Older career
+data, vehicle ownership, equipped and purchased parts, records, graphics, audio and
+bindings retain their existing migrations. Normal slot, backup, and legacy intro keys
+stay separate from previews. Invalid, repeated or reserved preview names use memory only.
+
+### Verification and release
+
+Run the original damage checks with
+`node_modules/.bin/rolldown scripts/check-damage.ts --format esm -o .qa.local/check-damage.mjs`
+followed by `node .qa.local/check-damage.mjs`. The Chromium suite in
+`scripts/verify-limit-break.mjs` accepts `modes`, `saves`, `visuals`, `layout`,
+`performance` and `production`. Supply an installed Playwright with the Chrome channel, or set
+`MIDNIGHT_PLAYWRIGHT` to its `index.mjs`. Each run uses a clean browser context and
+a dedicated preview slot. `MIDNIGHT_QA_DIR` overrides the default output directory
+`~/Downloads/Midnight Limit Break QA/integration/`.
+
+Production preview uses
+`npm run preview -- --host 127.0.0.1 --port 5191 --strictPort --base /midnight-unlimited/`.
+The combined browser results, measured performance and remaining coverage are in
+[Development progress](DEVELOPMENT_PROGRESS.md). Release notes are in
+[CHANGELOG.md](CHANGELOG.md).

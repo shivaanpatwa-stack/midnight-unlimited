@@ -55,10 +55,14 @@ export interface DamageSnapshot {
   recoveryProgress: number;
   /** Integrity points per second currently being restored (0 when not recovering). */
   recoveryRate: number;
+  /** Whether this event allows automatic recovery. */
+  recoveryEnabled: boolean;
   /** Integrity removed by the most recent damaging hit (0 before any). */
   lastImpact: number;
   lastImpactCategory: ImpactCategory | null;
   lastImpactSource: DamageSource | null;
+  /** Most recent impact side in the driver's frame: −1 left, 0 center, +1 right. */
+  lastImpactSide: number;
   /** Seconds since the most recent damaging hit (large before any). */
   timeSinceImpact: number;
   /** 1 on a damaging hit, decays to 0 in about half a second (screen / body flash). */

@@ -1,5 +1,7 @@
 import type { MusicAction, MusicStatus } from '../audio/Music';
-import type { AiDifficulty } from '../core/Settings';
+import type { AiDifficulty, DrivingDifficulty } from '../core/Settings';
+import type { PhotoSettings } from '../core/PhotoFinish';
+import type { StudioLightingId } from './StudioLighting';
 /**
  * THE public contract between the engine (Phase 1) and game layer / UI
  * (Phase 2). Phase 2 code should only talk to the engine through this
@@ -19,7 +21,7 @@ import type { ActiveWeather, TimeOfDay, Weather } from '../world/Atmosphere';
 import type { BiomeId } from '../world/Biomes';
 import type { RunMode, RunResult, RunStatus } from './Run';
 import type { PerformanceUpgrades } from '../vehicles/Customization';
-import type { SaveData } from '../persistence/Storage';
+import type { PlayerPreferences, SaveData } from '../persistence/Storage';
 import type { DamageOptions, DamageSnapshot } from './damage/DamageTypes';
 
 export interface SessionOptions {
@@ -38,6 +40,8 @@ export interface SessionOptions {
   cycleTime?: boolean;
   /** v1.2: AI / mode difficulty (defaults to Settings → AI opponents). */
   difficulty?: AiDifficulty;
+  /** Custom Run can override driving assists and standard damage scaling for one event. */
+  drivingDifficulty?: DrivingDifficulty;
   /** v1.2: circuit index (Circuit Racing). */
   track?: number;
   /** Select an unlocked series when starting a fresh Championship. */
@@ -98,14 +102,9 @@ export interface DebugInfo {
   origin: { x: number; y: number; z: number };
 }
 
-export interface PhotoSettings {
-  angle: number;
-  elevation: number;
-  distance: number;
-  fov: number;
-}
+export type { PhotoSettings } from '../core/PhotoFinish';
 
-export type ShowroomView = 'home' | 'paint' | 'wheels' | 'body' | 'front' | 'graphics' | 'lights' | 'tuning' | 'dealer' | 'hidden';
+export type ShowroomView = 'home' | 'paint' | 'wheels' | 'body' | 'front' | 'graphics' | 'lights' | 'tuning' | 'dealer' | 'rear' | 'side' | 'threeQuarter' | 'hidden';
 
 export interface MidnightEngine {
   readonly events: EventBus;
@@ -132,6 +131,9 @@ export interface MidnightEngine {
   getVehicleId(): string;
   previewVehicle(id: string): void;
   setShowroomView(view: ShowroomView): void;
+  setShowroomLighting(id: StudioLightingId): void;
+  setShowroomIntro(active: boolean): void;
+  getShowroomHotspot(): Readonly<{ x: number; y: number; visible: boolean }>;
   /** Appearance preview is transient and only applies to the car in the showroom. */
   previewCustomization(config: CustomizationConfig): void;
   clearCustomizationPreview(): void;
@@ -156,7 +158,9 @@ export interface MidnightEngine {
   readonly isHudVisible: boolean;
   openPhoto(): void;
   closePhoto(): void;
-  updatePhoto(patch: Partial<PhotoSettings>): void;
+  getPhoto(): Readonly<PhotoSettings>;
+  updatePhoto(patch: Partial<PhotoSettings>, persist?: boolean): void;
+  updatePreferences(patch: Partial<PlayerPreferences>): void;
   capturePhoto(): Promise<Blob>;
   onFrame(cb: (dt: number) => void): () => void;
   setRain(raining: boolean | null): void;

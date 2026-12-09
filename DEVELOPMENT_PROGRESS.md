@@ -1,5 +1,7 @@
 # MIDNIGHT // UNLIMITED development progress
 
+See [Limit Break integration](#limit-break-v130-integration) for the current release candidate.
+
 ## Implemented
 
 - **Garage and menus** — A live underground showroom, camera orbit and zoom, and six menu sections. The showroom and gameplay share each car’s model and customization.
@@ -330,3 +332,149 @@ Headless Chrome 158 reported Apple M6 Metal rendering with direct GPU timer quer
 
 - Safari, Firefox, physical gamepads and a hands-on audio mix review remain unverified. The audio test confirmed output and controls in Chrome. The fleet audit checked each vehicle's default model and one expanded cosmetic configuration. It did not exhaustively render every option combination.
 - Roads stream forward with a bounded reverse window, and rivals use road-relative lanes. Five division calendars and trophies are available. The roster rotates driver cars and styles across calendars, while the named rival ladder supplies separate opponents.
+
+## Limit Break v1.3.0 integration
+
+The combined game is staged on `v1.3-integration`, with the visual merge commit
+pending owner approval. The original worktrees remain on `v1.3-gameplay` at `5d83b4b`
+and `v1.3-visuals` at `12832b1`. See [handoff section 13](HANDOFF.md#13-limit-break-integration)
+for both contributions, the three conflict resolutions and the save format.
+
+### Automated and browser verification
+
+- The 23 original gameplay assertions passed after rebuilding the recovered test against
+  the integrated source. These cover hit cooldowns, repeat hits, severity and damage caps,
+  recovery and resets, AI recovery, and a 30-minute model-only simulation.
+- Chrome covered all 17 modes through the real menu. Most driving used the built-in
+  test driver and the real 120 Hz simulation. The disablement tests applied hits through
+  the existing integrity model, then ran the game loop and real results UI. They checked
+  the HUD, one finish event, one disabled event, unchanged score and rewards after
+  termination, a 100% restart, and the return-to-menu control. A separate physics test
+  caused a real wall impact, which produced one damage event, camera impulse and rumble
+  request. It verified the zero-shake setting and the critical warning in Minimal HUD.
+- Championship recorded zero points and a DNF history entry, then advanced to a repaired
+  car. The race result carries the final classification. Disabled career history
+  entries retain the outcome when saved. Championship finish awards and points are zero for
+  a DNF, and credits earned while driving still appear in the run total.
+- Fixture saves v1–v8, a corrupt primary slot with a usable backup, and a newer unsupported
+  save passed. The suite checked career values, owned car and equipped upgrade, trophy,
+  Championship points, records, key binding, graphics and audio, v7 integrity stats,
+  and the intro and new preferences. Invalid and reserved preview URLs left the normal
+  career, backup and legacy intro keys untouched in the isolated browser.
+- Custom Run dropdowns reached the engine. The same scripted hit removed 0, 22.1, 28.0
+  and 32.2 points in Off, Light, Standard and Heavy. Recovery was disabled or started
+  at about 14.0, 10.0 and 6.0 seconds for Off, Slow, Standard and Fast in the Arcade
+  fixture. The save and reload checks also covered traffic, weather, time of day,
+  the dynamic clock and the driving difficulty override.
+- A controlled Endless Drive earned two clean sections, 500 clean-driving points,
+  a 20-credit flawless bonus and a new 2.54 km clean-streak record.
+- Chrome loaded all 12 routes across the six weather choices and five time-of-day
+  profiles. It checked keyboard acceleration and nitro, the five studios, seven views,
+  click-to-inspect hotspots, keyboard orbit, paint-equipping, dealership class filter
+  and sort, model comparison, the intro skip/replay/preference, and the 375 px Garage.
+  All four Photo Mode presets rendered. The cinema PNG downloaded at 1280 × 536.
+- TypeScript and the Vite production build passed. The production Chrome smoke test
+  opened the app at `/midnight-unlimited/`, loaded its prefixed JavaScript and event
+  preview images, and started a drive.
+
+### Mode coverage
+
+Normal results include ordinary finishes and losses against the mode's target.
+Recovery was observed through a clean fixed-step drive in 16 modes. Drag Race
+finished before its default repair delay in the test drive.
+
+| Mode | Ordinary result observed | Disabled result observed |
+| --- | --- | --- |
+| Endless Drive | Drive completed | Vehicle disabled |
+| Drift Session | Timed result, drift target missed | Vehicle disabled |
+| Time Attack | Target met | DNF |
+| Stunt Run | Target met | Vehicle disabled |
+| Zen Drive | Drive completed, zero credits and XP | Vehicle disabled |
+| AI Sprint Race | Won | DNF, P4 of 4 |
+| Custom Run | Drive completed | Vehicle disabled |
+| Circuit Racing | Victory | DNF |
+| Elimination | Last car running | DNF |
+| Drag Race | Win light | DNF |
+| Checkpoint Rush | Checkpoints cleared | Vehicle disabled |
+| Precision Challenge | Gates scored, target missed | Vehicle disabled |
+| Gymkhana | Time up | Vehicle disabled |
+| Survival Arena | Survivor, 79% integrity | Wrecked |
+| Arcade Challenge | One of three objectives met | Vehicle disabled |
+| Rival Battles | Static beaten | DNF |
+| Championship | Round 1 P1 | Round 1 DNF, zero points, next round |
+
+### Vehicle coverage
+
+Every row passed the live dealership render, correct clean appearance, Light,
+Moderate, Heavy and Critical damage, lamp and smoke transitions, restoration to
+100%, and unchanged wheel positions.
+
+| Vehicle | Result | Vehicle | Result |
+| --- | --- | --- | --- |
+| Kaze Nightjar | Pass | Brigand Fastback | Pass |
+| Hachi S-Touge | Pass | Warhound V8 | Pass |
+| Volante R12 | Pass | Solace Grand Coupe | Pass |
+| Ironclad 69 Valiant | Pass | Kestrel 600S | Pass |
+| Vesper RS | Pass | Furia V10 | Pass |
+| Meridian Z | Pass | Revenant TR | Pass |
+| Nocturne GT | Pass | Helion HX | Pass |
+| Ion R9 | Pass | Lumen Zero | Pass |
+| Raiden Kai | Pass | Bastion XR | Pass |
+| Shiden Four | Pass | Strix R | Pass |
+| Vela Spyder | Pass | Aether Concept | Pass |
+| Tsubame GS | Pass | Chrono 84 | Pass |
+
+QA images and JSON reports are in `~/Downloads/Midnight Limit Break QA/integration/`.
+`modes/` contains HUD, normal finishes and disabled outcomes. `visuals/` contains
+the individual dealership and damage captures, routes, studio, Photo Mode and
+mobile captures. `saves/` contains the critical HUD capture, and `production/`
+contains the prefixed run capture.
+
+### Performance and stability
+
+Apple M6, 24 GB, Chrome using Apple Metal WebGL, 1280 × 720 at pixel ratio 1.
+Each scenario had a 4.5-second warm-up and a 12-second sample. The two damaged
+scenarios used the same rainy city seed with civilian traffic off for an unobstructed
+comparison of the car effects. Photo Mode was redrawn continuously to sample active
+editing. It normally redraws on demand.
+
+| Scenario | FPS | Frame time p95 | CPU submission median | GPU median | Draw calls at sampled start → end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Medium, heavy-rain city, nearly healthy | 59.92 | 16.70 ms | 1.40 ms | 3.24 ms | 220 → 220 |
+| Medium, heavy-rain city, critical at 12% | 60.00 | 16.70 ms | 1.50 ms | 3.11 ms | 183 → 184 |
+| Medium, heavy-rain city, repairing from 12% to 26% | 60.00 | 16.70 ms | 1.90 ms | 3.02 ms | 183 → 184 |
+| Medium, circuit with five AI rivals | 60.00 | 16.80 ms | 1.70 ms | 2.80 ms | 144 → 152 |
+| Low, heavy-rain city | 60.00 | 16.70 ms | 2.40 ms | 1.11 ms | 162 → 150 |
+| High, heavy-rain city | 60.00 | 16.70 ms | 1.70 ms | 5.02 ms | 254 → 215 |
+| Medium, active Photo Mode redraw | 60.00 | 16.70 ms | 2.00 ms | 3.59 ms | 218 → 218 |
+
+After 72 repeated menu, vehicle, studio and restart cycles, all three passes ended
+with 301 live geometries, 56 textures, four cached vehicle models and five cached
+studio architectures. Smoke uses the existing particle storage, reuses an emission
+object, and adds zero dedicated meshes or draw calls.
+
+The five-minute Medium Endless Drive in heavy rain covered 16.50 km and stayed
+between 59.99 and 60.01 FPS at the minute samples. Ten chunks remained active out
+of the 11-chunk pool. Road samples stayed within 702–1,052 and textures stayed at
+56. JavaScript heap samples ranged from 57.2 to 62.8 MiB. Renderer geometry
+registrations rose from 323 to 337 as the drive exposed more scenery. The chunk
+pool and its buffer storage stayed bounded, and the geometry count had yet to
+plateau in this five-minute test. The timings and capture are in `performance/`.
+
+### Final layout pass and coverage limits
+
+- The combined Championship statistics initially pushed the title above the
+  desktop results viewport when keyboard focus moved to Next Round. The updated
+  results keep the heading visible and use wider stat columns. The last Chrome
+  pass verified an unscrolled heading at 1280 × 720 and 375 × 812 and used Next Round
+  to start a repaired car. The narrow results panel scrolls vertically when needed.
+  The final captures are in `layout/`.
+- Safari's driver reported that Allow Remote Automation was disabled, so Safari
+  gameplay remains unverified. There was no Firefox installation or cached
+  Firefox test browser. Gamepad command emission was checked in Chrome, with
+  physical rumble and listening tests outside this pass.
+- The vehicle damage treatment uses shader shading and the original body meshes.
+  Photo edge defocus is a screen-space approximation and exported dimensions
+  depend on the active render resolution. Mobile checks cover the layout and UI.
+- The staged merge awaits the owner's decision. The recorded test runs used
+  isolated browser contexts and preview slots at local URLs.

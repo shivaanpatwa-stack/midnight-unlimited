@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, damp } from '../core/rng';
 import type { Renderer } from '../core/Renderer';
 import type { BodyShape } from '../vehicles/VehicleDefs';
 import type { VehicleVisual } from '../vehicles/VehicleBuilder';
-import { glowTexture, streakTexture } from '../world/Textures';
+import { StudioLighting, type StudioLightingId } from './StudioLighting';
 import type { ShowroomView } from './EngineAPI';
 
 interface Shot {
@@ -15,22 +14,26 @@ interface Shot {
 }
 
 const SHOTS: Record<Exclude<ShowroomView, 'hidden'>, Shot> = {
-  home: { yaw: -1.02, rise: 0.125, distance: 7.85, focus: 'car' },
-  paint: { yaw: -0.86, rise: 0.25, distance: 7.55, focus: 'car' },
-  wheels: { yaw: -1.37, rise: 0.11, distance: 3.5, focus: 'wheel' },
+  home: { yaw: -0.9, rise: 0.15, distance: 7.45, focus: 'car' },
+  paint: { yaw: -0.84, rise: 0.28, distance: 6.85, focus: 'car' },
+  wheels: { yaw: -1.54, rise: 0.11, distance: 2.45, focus: 'wheel' },
   body: { yaw: -2.22, rise: 0.16, distance: 6.25, focus: 'rear' },
   front: { yaw: -0.55, rise: 0.10, distance: 5.95, focus: 'front' },
   graphics: { yaw: -1.43, rise: 0.28, distance: 6.2, focus: 'roof' },
   lights: { yaw: -0.42, rise: 0.055, distance: 5.75, focus: 'front' },
   tuning: { yaw: -1.08, rise: 0.18, distance: 7.45, focus: 'car' },
-  dealer: { yaw: -0.89, rise: 0.105, distance: 8.0, focus: 'car' },
+  dealer: { yaw: -0.91, rise: 0.13, distance: 7.65, focus: 'car' },
+  rear: { yaw: -2.45, rise: 0.19, distance: 7.25, focus: 'car' },
+  side: { yaw: -Math.PI / 2, rise: 0.07, distance: 7.35, focus: 'car' },
+  threeQuarter: { yaw: -0.84, rise: 0.15, distance: 7.35, focus: 'car' },
 };
 
 export class GarageStage {
-  private readonly environment: THREE.Texture;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(37, 1, 0.1, 80);
-  private readonly floor: THREE.MeshStandardMaterial;
+  private readonly lighting: StudioLighting;
+  private readonly hotspot = new THREE.Vector3();
+  private readonly hotspotPosition = { x: 0, y: 0, visible: false };
   private readonly carMount = new THREE.Group();
   private readonly focus = new THREE.Vector3(0, 0.66, 0);
   private readonly targetFocus = new THREE.Vector3();
@@ -47,81 +50,41 @@ export class GarageStage {
   private time = 0;
   private arrival = 0;
 
+  private introActive = false;
+  private reveal = 1;
+
   constructor(environment: THREE.Texture) {
-    this.environment = environment;
-    this.scene.background = new THREE.Color(0x0d0b0f);
-    this.scene.fog = new THREE.FogExp2(0x100c11, 0.035);
-    this.scene.add(this.carMount, new THREE.HemisphereLight(0xc5c8d2, 0x524349, 1.25));
-    this.directional(0xfff4ef, 0.95, 0, 8, 0.6);
-    this.directional(0xe2e7ff, 0.92, 4, 4, -5);
-    this.directional(0xed7083, 0.52, 3, 1.5, 2);
-
-    this.floor = new THREE.MeshStandardMaterial({ color: 0x24212a, metalness: 0.44, roughness: 0.51, envMapIntensity: 0.52 });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(48, 48).rotateX(-Math.PI / 2), this.floor);
-    floor.position.y = -0.026;
-    this.scene.add(floor);
-    const graphite = new THREE.MeshStandardMaterial({ color: 0x302c32, roughness: 0.82, envMapIntensity: 0.32 });
-    const ribs = new THREE.MeshStandardMaterial({ color: 0x19171d, roughness: 0.72, metalness: 0.3, envMapIntensity: 0.3 });
-    const deck = new THREE.MeshStandardMaterial({ color: 0x27242d, roughness: 0.58, metalness: 0.32, envMapIntensity: 0.56 });
-    const white = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.1, 1.88, 1.84) });
-    const red = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.75, 0.055, 0.12) });
-    const darkRed = new THREE.MeshBasicMaterial({ color: 0x763242 });
-    const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const box = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
-      let group = parts.get(mat);
-      if (!group) parts.set(mat, group = []);
-      group.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
-    };
-    box(deck, 8.1, 0.018, 11.25, 0, -0.012, 0);
-    box(ribs, 37, 0.2, 38, 0, 5.3, 0);
-    for (const side of [-1, 1]) {
-      box(graphite, 38, 5.4, 0.45, 0, 2.7, side * 11.4);
-      box(graphite, 0.45, 5.4, 24, side * 12.4, 2.7, 0);
-      box(ribs, 38, 0.48, 0.45, 0, 0.23, side * 11.16);
-      box(ribs, 0.45, 0.48, 24, side * 12.16, 0.23, 0);
-      box(red, 38, 0.032, 0.08, 0, 0.47, side * 10.93);
-      box(red, 0.08, 0.032, 24, side * 11.94, 0.47, 0);
-      box(darkRed, 0.025, 0.018, 11.22, side * 4.06, -0.004, 0);
-      box(darkRed, 8.11, 0.018, 0.025, 0, -0.004, side * 5.62);
-      for (const slot of [-9, -6, -3, 0, 3, 6, 9]) {
-        box(ribs, 0.08, 5.2, 0.16, slot, 2.65, side * 11.09);
-        box(ribs, 0.16, 5.2, 0.08, side * 12.09, 2.65, slot);
-      }
-      for (const x of [-8.1, -3.35, 3.35, 8.1]) {
-        box(ribs, 0.44, 0.18, 8.5, x, 5.07, side * 4.7);
-        box(white, 0.065, 0.04, 8.25, x, 4.96, side * 4.7);
-      }
-      for (const end of [-1, 1]) box(white, 0.025, 2.8, 0.12, side * 11.98, 2.45, end * 9.8);
-    }
-    for (const [mat, geometry] of parts) {
-      const merged = mergeGeometries(geometry);
-      if (merged) this.scene.add(new THREE.Mesh(merged, mat));
-      for (const boxGeometry of geometry) boxGeometry.dispose();
-    }
-    this.glow(0x000000, 4.25, 6.3, 0, 0.015, 0, 1, false);
-    this.glow(0x522735, 26, 20, 1, 0.008, -6.5, 0.52);
-    this.glow(0x82899f, 11, 12, -2.3, 0.009, 2, 0.15);
-    const reflectedStrip = new THREE.MeshBasicMaterial({ map: streakTexture(), color: 0xd0b8b9, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
-    const reflectionPlane = new THREE.PlaneGeometry(0.58, 13).rotateX(-Math.PI / 2);
-    for (const x of [-7.6, -3.5, 3.5, 7.6]) {
-      const strip = new THREE.Mesh(reflectionPlane, reflectedStrip);
-      strip.position.set(x, 0.012, -3.3);
-      this.scene.add(strip);
-    }
+    this.scene.add(this.carMount);
+    this.lighting = new StudioLighting(this.scene, environment);
   }
 
-  private glow(color: number, w: number, d: number, x: number, y: number, z: number, opacity: number, additive = true): void {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-      map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    }));
-    mesh.position.set(x, y, z);
-    this.scene.add(mesh);
+  setLighting(id: StudioLightingId): void {
+    this.lighting.set(id);
   }
 
-  private directional(color: number, intensity: number, x: number, y: number, z: number): void {
-    const light = new THREE.DirectionalLight(color, intensity);
-    light.position.set(x, y, z);
-    this.scene.add(light);
+  setIntro(active: boolean): void {
+    this.introActive = active;
+    if (active) {
+      this.reveal = 0;
+      this.resetView();
+    }
+    this.car?.setLights(0, this.view === 'lights');
+  }
+
+  getHotspot(): Readonly<{ x: number; y: number; visible: boolean }> {
+    const point = this.hotspotPosition;
+    point.visible = !!this.car && !this.manual && !this.introActive;
+    if (point.visible) {
+      this.hotspot.copy(this.targetFocus);
+      if (this.view === 'paint' || this.view === 'threeQuarter') {
+        this.hotspot.set(-this.shape!.width * 0.34, this.shape!.hoodH + 0.05, this.shape!.length * 0.31);
+      }
+      this.hotspot.project(this.camera);
+      point.x = 0.5 + this.hotspot.x * 0.5;
+      point.y = 0.5 - this.hotspot.y * 0.5;
+      point.visible = this.hotspot.z < 1 && point.x > 0.1 && point.x < 0.94 && point.y > 0.17 && point.y < 0.86;
+    }
+    return point;
   }
 
   show(car: VehicleVisual, shape: BodyShape): void {
@@ -155,17 +118,17 @@ export class GarageStage {
   resize(aspect: number): void {
     this.camera.aspect = aspect;
     const compact = window.innerWidth <= 780;
-    this.camera.fov = compact ? (aspect < 0.72 ? 70 : 51) : aspect < 1.3 ? 45 : 37;
-    const x = compact ? 0 : this.view === 'home' ? -0.164 : -0.162;
+    this.camera.fov = compact ? (aspect < 0.72 ? 77 : 51) : aspect < 1.3 ? 45 : 37;
+    const x = compact ? 0 : this.view === 'home' ? -0.179 : -0.173;
     const y = compact ? 0.225 : this.view === 'home' ? -0.09 : -0.012;
     this.camera.setViewOffset(1000 * aspect, 1000, 1000 * aspect * x, 1000 * y, 1000 * aspect, 1000);
   }
 
   orbit(yaw: number, pitch: number, zoom: number): void {
     this.manual = true;
-    this.targetYaw += yaw;
-    this.targetRise = clamp(this.targetRise + pitch, -0.02, 0.55);
-    this.targetZoom = clamp(this.targetZoom + zoom, SHOTS[this.view].distance * 0.68, 12.5);
+    this.targetYaw = this.yaw + Math.atan2(Math.sin(this.targetYaw + yaw - this.yaw), Math.cos(this.targetYaw + yaw - this.yaw));
+    this.targetRise = clamp(this.targetRise + pitch, -0.015, 0.83);
+    this.targetZoom = clamp(this.targetZoom + zoom, Math.max(1.8, SHOTS[this.view].distance * 0.62), 13);
   }
 
   resetView(): void {
@@ -196,15 +159,17 @@ export class GarageStage {
     this.rise += (this.targetRise - this.rise) * blend;
     this.zoom += (this.targetZoom - this.zoom) * blend;
     this.focus.lerp(this.targetFocus, blend);
-    const yaw = this.yaw - this.arrival * 0.26;
-    const radius = this.zoom + this.arrival * 0.38;
+    this.reveal = reducedMotion ? 1 : Math.min(1, this.reveal + dt / (this.introActive ? 1.78 : 0.48));
+    const light = this.reveal * this.reveal * (3 - 2 * this.reveal);
+    const yaw = this.yaw - (1 - light) * 1.1 - this.arrival * 0.28;
+    const radius = this.zoom + this.arrival * 0.51 - (1 - light) * 1.1;
     this.camera.position.set(this.focus.x + Math.sin(yaw) * radius, this.focus.y + this.rise * Math.min(radius, 10), this.focus.z + Math.cos(yaw) * radius);
     this.camera.lookAt(this.focus);
-    this.scene.environment = reflections ? this.environment : null;
-    this.floor.roughness = reflections ? 0.51 : 0.82;
+    const exposure = this.lighting.update(reducedMotion ? 0 : this.time, light, reflections);
     this.car?.setUnderglowPulse(reducedMotion ? 0 : this.time);
-    renderer.renderer.toneMappingExposure = this.view === 'lights' ? 0.91 : 1.025;
-    renderer.setBloomStrength(0.15);
+    renderer.renderer.toneMappingExposure = exposure * (this.view === 'lights' ? 0.88 : 1);
+    renderer.setMotionBlur(0);
+    renderer.setBloomStrength(this.view === 'lights' ? 0.2 : 0.11);
     renderer.render(this.scene, this.camera);
   }
 }

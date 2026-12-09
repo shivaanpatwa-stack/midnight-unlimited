@@ -248,6 +248,7 @@ class CircuitRace implements ModeController {
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const rows = standings(ctx, this.finished ? this.finishTime : 0, this.finished);
     const pos = rows.findIndex((r) => r.player);
+    ctx.run.place = pos + 1;
     const winner = rows.find((r) => r.finished)?.time ?? 0;
     const t = CIRCUITS[this.track];
     return {
@@ -309,6 +310,7 @@ class SprintRace implements ModeController {
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const rows = standings(ctx, this.finishTime, this.finished);
     const pos = rows.findIndex((r) => r.player);
+    ctx.run.place = pos + 1;
     const winner = rows.find((r) => r.finished)?.time ?? 0;
     return {
       title: !this.finished ? (ctx.disabled ? 'DNF · Vehicle disabled' : 'Race abandoned') : pos === 0 ? 'Victory' : `Finished P${pos + 1}`,
@@ -384,6 +386,7 @@ class Elimination implements ModeController {
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const total = this.out.length + ctx.traffic.racers().length + 1;
     const pos = this.isOut(ctx) ? ctx.traffic.racers().length + 1 : success ? 1 : this.place;
+    ctx.run.place = pos;
     const rows: string[][] = [];
     const names = this.order(ctx);
     names.forEach((n, i) => rows.push([String(i + 1), n, i === 0 && success ? 'Winner' : this.out.includes(n) ? 'Eliminated' : n === 'You' && ctx.disabled ? 'DNF' : n === 'You' && this.playerOut ? 'Eliminated' : 'Running']));
@@ -391,7 +394,7 @@ class Elimination implements ModeController {
       title: success ? 'Last car running' : ctx.disabled ? 'DNF · Vehicle disabled' : this.playerOut ? 'Eliminated' : 'Run ended',
       details: [['Position', `${pos} / ${total}`], ['Survived', fmtTime(ctx.run.elapsed)], ['Eliminated rivals', String(this.out.length)]],
       table: { head: ['Pos', 'Driver', 'Status'], rows, highlight: names.indexOf('You') },
-      record: { key: 'elimination', value: pos, lower: true, text: `best finish P${pos}` },
+      record: ctx.disabled ? undefined : { key: 'elimination', value: pos, lower: true, text: `best finish P${pos}` },
       credits: PLACE_CREDITS[pos - 1] ?? 100, xp: PLACE_XP[pos - 1] ?? 80, win: success,
     };
   }
@@ -471,6 +474,7 @@ class DragRace implements ModeController {
   finish(ctx: ModeContext, success: boolean): ModeFinish {
     const r = ctx.traffic.agents.find((a) => a.rival && a.brain);
     const rivalEt = r?.finished ? r.finishTime : 0;
+    ctx.run.place = success ? 1 : 2;
     return {
       title: !this.finished ? (ctx.disabled ? 'DNF · Vehicle disabled' : 'Run aborted') : success ? 'Win light' : 'Beaten to the line',
       details: [
@@ -1045,6 +1049,7 @@ class Championship implements ModeController {
     const dnf = ctx.disabled;
     order.forEach((name, i) => { if (Object.hasOwn(st.points, name) && !(dnf && name === 'You')) st.points[name] += (CHAMP_POINTS[i] ?? 0) * mult; });
     const pos = order.indexOf('You') + 1;
+    ctx.run.place = pos;
     st.history.push(`${this.venue.name}: ${dnf ? 'DNF' : `P${pos}`}`);
     const table = championshipTable(st);
     const champion = last && table[0].name === 'You';

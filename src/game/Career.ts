@@ -39,6 +39,7 @@ export interface EventHistory {
   score: number;
   success: boolean;
   completed: boolean;
+  disabled?: boolean;
 }
 
 export interface Mastery {

@@ -118,7 +118,7 @@ export class CameraRig {
 
     // Shake: only impacts and a faint high-speed rumble, scaled by the user setting.
     this.impulse *= Math.exp(-6 * dt);
-    const speedShake = clamp((speed - 45) / 50, 0, 1) * 0.25 + this.nitroBlend * 0.2;
+    const speedShake = clamp((speed - 49) / 49, 0, 1) * 0.20 + this.nitroBlend * 0.13;
     this.shake = (speedShake * 0.012 + this.impulse * 0.08) * this.shakeAmount;
     const sx = noise1D(11, this.time * 19) * this.shake;
     const sy = noise1D(23, this.time * 23) * this.shake;
@@ -149,7 +149,7 @@ export class CameraRig {
       const chaseDist = (5.0 + sp * 1.15) * this.distanceScale - this.nitroBlend * 0.35;
       const cineDist = 7.6 + sp * 1.6;
       const dist = lerp(chaseDist, cineDist, cb);
-      const targetH = lerp(1.62 + (this.distanceScale - 1) * 1.1 - sp * 0.14, 1.2, cb) + (t.airborne ? 0.45 : 0);
+      const targetH = lerp(1.68 + (this.distanceScale - 1) * 1.1 - sp * 0.16, 1.28, cb) + (t.airborne ? 0.45 : 0);
       this.height += (targetH - this.height) * damp(2.5, dt);
       const swing = !this.reducedMotion ? Math.sin(this.time * 0.17) * 1.6 * cb : 0;
       const side = this.driftOffset + swing + 0.9 * cb;
@@ -160,7 +160,7 @@ export class CameraRig {
       );
       if (!this.initialised || !this.chaseInit) this.pos.copy(desired);
       // Soft horizontal follow; firmer vertical follow so ramps and crests never hide the car.
-      const kxz = damp(lerp(10, 4.5, cb), dt);
+      const kxz = damp(this.reducedMotion ? 13 : lerp(9.5, 4.5, cb), dt);
       this.pos.x += (desired.x - this.pos.x) * kxz;
       this.pos.z += (desired.z - this.pos.z) * kxz;
       this.pos.y += (desired.y - this.pos.y) * damp(t.airborne ? 3.5 : 7, dt);
@@ -215,7 +215,7 @@ export class CameraRig {
     // Speed-responsive field of view, with a nitro kick.
     // v1.2: a stronger, eased curve (little change in town, widening at motorway speed).
     const fx = this.speedEffects ? 1 : 0.45;
-    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp(speed / 95, 0, 1) ** 1.3 * 12 * fx + this.nitroBlend * 7 * fx + (t.airborne ? 2 : 0);
+    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp((speed - 7) / 87, 0, 1) ** 1.55 * 11 * fx + this.nitroBlend * 6.5 * fx + (t.airborne ? 1.6 : 0);
     this.fov = lerp(this.fov, targetFov, damp(2.5, dt));
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;

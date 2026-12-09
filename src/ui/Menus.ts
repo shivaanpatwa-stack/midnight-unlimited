@@ -5,15 +5,19 @@ import type { MidnightEngine, SessionOptions, ShowroomView } from '../game/Engin
 import { careerLevel, CHALLENGES, challengeAvailable } from '../game/Career';
 import { CIRCUITS } from '../game/Modes';
 import { isDamageIntensity, isRecoveryOption } from '../game/damage/DamageConfig';
-import type { DamageIntensity, RecoveryOption } from '../game/damage/DamageTypes';
+import type { RunPreferences } from '../persistence/Storage';
 import { RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
 import type { Action } from '../input/InputManager';
-import { DIFFICULTY_ASSISTS, TRAFFIC_DENSITIES, type AiDifficulty, type DrivingAssists, type DrivingDifficulty, type QualityLevel, type TrafficDensity, type UserSettings } from '../core/Settings';
+import { DIFFICULTY_ASSISTS, TRAFFIC_DENSITIES, type AiDifficulty, type DrivingAssists, type DrivingDifficulty, type QualityLevel, type UserSettings } from '../core/Settings';
 import { STUDIO_PRESETS, type CustomizationConfig, type PerformanceUpgrades, type WheelDesign } from '../vehicles/Customization';
-import type { BiomeId } from '../world/Biomes';
 import { GarageStudio, type GarageTab } from './GarageStudio';
 import { careerScreen, dealerCars, dealership, difficultyHelp, handlingHelp, home, modes, settings, type CareerView, type DealerFilter } from './MenuScreens';
-import { button, cr, download, icon, iconButton, km, num, range, time } from './Presentation';
+import { button, cr, download, icon, iconButton, km, num, time, toggle } from './Presentation';
+
+import type { CinematicIntro } from './CinematicIntro';
+import { photoControls, PHOTO_PRESETS } from './PhotoControls';
+import { INSPECTIONS, studioControls, studioHotspot, type InspectionId } from './StudioControls';
+import { STUDIO_LIGHTING_NAMES, type StudioLightingId } from '../game/StudioLighting';
 
 const TABS = ['Drive', 'Modes', 'Career', 'Garage', 'Dealership', 'Settings'] as const;
 type Tab = typeof TABS[number];
@@ -32,6 +36,9 @@ export class Menus {
   private readonly veil = document.createElement('div');
   private readonly confirmation = document.createElement('dialog');
   private readonly garage: GarageStudio;
+  private readonly intro: CinematicIntro;
+  private hotspot: HTMLElement | null = null;
+  private inspection: InspectionId | null = null;
   private tab: Tab = 'Drive';
   private returnTab: Tab = 'Drive';
   private careerTab: CareerView = 'overview';
@@ -43,13 +50,8 @@ export class Menus {
   private weather: Weather = 'dynamic';
   private timeOfDay: TimeOfDay = 'midnight';
   private cycleTime = false;
-  private traffic: TrafficDensity | '' = '';
-  private environment = '';
   private modeGroup: ModeCategory = 'free';
   private modeDifficulty: AiDifficulty | '' = '';
-  /** v1.3 Custom Run damage rules. */
-  private damage: DamageIntensity = 'standard';
-  private recovery: RecoveryOption = 'standard';
   private track = 0;
   private seriesDivision: Division | '' = '';
   private rivalId = '';
@@ -63,7 +65,8 @@ export class Menus {
   private musicOpen = false;
   private musicSignature = '';
 
-  constructor(engine: MidnightEngine, parent: HTMLElement) {
+  constructor(engine: MidnightEngine, parent: HTMLElement, intro: CinematicIntro) {
+    this.intro = intro;
     this.engine = engine;
     this.garage = new GarageStudio(engine);
     this.shell.className = 'menu-shell';
@@ -101,9 +104,12 @@ export class Menus {
       if (state === 'photo') this.photoHidden = false;
       this.refresh();
       if (state === 'playing' && (prev === 'menu' || prev === 'results')) this.launchTransition();
-      if (state === 'paused' || state === 'photo' || state === 'results') this.overlay.querySelector<HTMLButtonElement>('button.primary')?.focus();
+      if (state === 'paused' || state === 'photo' || state === 'results') {
+        this.overlay.querySelector<HTMLButtonElement>('button.primary')?.focus({ preventScroll: true });
+      }
     });
     engine.onFrame((dt) => {
+      if (this.tab === 'Garage' && engine.state === 'menu') this.placeHotspot();
       this.musicTick += dt;
       if (this.musicTick < 0.24) return;
       this.musicTick = 0;
@@ -223,15 +229,20 @@ export class Menus {
     switch (this.tab) {
       case 'Drive': content = home(g); break;
       case 'Modes': content = modes({
-        group: this.modeGroup, mode: this.mode, environment: this.environment, weather: this.weather, timeOfDay: this.timeOfDay, cycleTime: this.cycleTime, traffic: this.traffic,
+        group: this.modeGroup, mode: this.mode, weather: this.weather, timeOfDay: this.timeOfDay, cycleTime: this.cycleTime,
         defaultTraffic: save.settings.trafficDensity, difficulty: this.modeDifficulty, defaultDifficulty: save.settings.aiDifficulty,
         track: this.track, seriesDivision: this.seriesDivision, rivalId: this.rivalId, arcade: this.arcade, career: save.career,
-        damage: this.damage, recovery: this.recovery,
+        custom: save.preferences.customRun, defaultDrivingDifficulty: save.settings.difficulty,
       }); break;
-      case 'Garage': content = this.garage.render(); break;
+      case 'Garage':
+        content = this.garage.render() + studioControls(save.preferences.studioLighting, this.inspection)
+          + studioHotspot(this.inspection ?? this.defaultInspection());
+        break;
       case 'Dealership': content = dealership(g, showroomCars, this.dealerIndex, this.compare, this.dealerFilter); break;
       case 'Career': content = careerScreen(g, this.careerTab); break;
-      case 'Settings': content = `<section class="wide-panel"><header class="section-heading"><h1>Settings</h1></header>${settings(g, false)}</section>`; break;
+      case 'Settings': content = `<section class="wide-panel"><header class="section-heading"><h1>Settings</h1></header>${settings(g, false)}<section class="intro-settings"><h2>Opening cinematic</h2>
+        ${toggle('Play intro on startup', 'enabled', this.intro.enabled, 'intro')}
+        ${button('Replay intro ' + icon('play'), 'replay-intro', false, this.reducedMotion())}</section></section>`; break;
     }
     this.shell.dataset.page = this.tab;
     this.viewport.dataset.page = this.tab;
@@ -242,6 +253,7 @@ export class Menus {
     </header>
     <main class="menu-content ${stage ? 'stage-content' : 'wide-content'}">${content}</main>
     ${stage ? `<footer class="stage-footer"><div class="stage-context">${this.tab === 'Drive' ? `<span><b>Quick drive</b><small>Endless Drive</small></span><button ${upcoming ? `data-act="challenge:${upcoming.id}"` : 'data-tab="Modes"'}>${icon('flag')} ${upcoming ? `Next · ${upcoming.name}` : 'Browse events'} ${icon('chevron')}</button>` : `<span><b>${this.tab === 'Garage' ? car.name : dealerCar?.name ?? 'Collection'}</b><small>${this.tab === 'Garage' ? `${this.garage.tab} view` : 'Showroom view'}</small></span>`}</div>${this.viewControls()}</footer>` : ''}`;
+    this.hotspot = this.shell.querySelector<HTMLElement>('.studio-hotspot');
     this.shell.querySelector('.menu-content')!.scrollTop = scroll;
     const panel = this.shell.querySelector('.stage-panel');
     if (panel) panel.scrollTop = panelScroll;
@@ -256,7 +268,8 @@ export class Menus {
         if (item.right > rail.right) modeList.scrollLeft += item.right - rail.right;
       }
     }
-    const view = this.tab === 'Drive' ? 'home' : this.tab === 'Garage' ? this.garageView() : this.tab === 'Dealership' ? 'dealer' : 'hidden';
+    const view = this.tab === 'Drive' ? 'home' : this.tab === 'Garage' ? this.inspection ? INSPECTIONS[this.inspection][2] : this.garageView() : this.tab === 'Dealership' ? 'dealer' : 'hidden';
+    g.setShowroomLighting(this.tab === 'Garage' ? save.preferences.studioLighting : 'dark');
     g.setShowroomView(view);
     if (stage) g.previewVehicle(this.tab === 'Dealership' ? dealerCar?.id ?? car.id : car.id);
     if (this.tab === 'Garage') this.garage.preview();
@@ -266,6 +279,23 @@ export class Menus {
 
   private garageView(): ShowroomView {
     return this.garage.tab === 'Body' || this.garage.tab === 'Aero' ? this.bodyView : VIEWS[this.garage.tab];
+  }
+
+  private defaultInspection(): InspectionId {
+    if (this.garage.tab === 'Lights') return 'lights';
+    if (this.garage.tab === 'Wheels') return 'wheels';
+    if (this.garage.tab === 'Body' || this.garage.tab === 'Aero') return this.bodyView;
+    return 'paint';
+  }
+
+  private placeHotspot(): void {
+    const pin = this.hotspot;
+    if (!pin) return;
+    const point = this.engine.getShowroomHotspot();
+    if (pin.hidden !== !point.visible) pin.hidden = !point.visible;
+    if (!point.visible) return;
+    const position = `translate(${Math.round(point.x * innerWidth)}px, ${Math.round(point.y * innerHeight)}px)`;
+    if (pin.style.transform !== position) pin.style.transform = position;
   }
 
   private viewControls(): string {
@@ -288,41 +318,34 @@ export class Menus {
   }
 
   private renderPhoto(): void {
-    this.overlay.innerHTML = `<section class="photo-panel" aria-label="Photo Mode"><div class="photo-heading"><h1>Photo Mode</h1>${iconButton('Hide photo controls', 'hide-photo', 'minus')}</div>
-      <div class="photo-sliders">${range('Orbit', 'angle', 138, -180, 180, 1, 'photo', '°')}${range('Height', 'elevation', 15, 3, 65, 1, 'photo', '°')}${range('Distance', 'distance', 7, 3.6, 22, 0.2, 'photo', ' m')}${range('Lens', 'fov', 42, 25, 75, 1, 'photo', '°')}</div>
-      <div class="photo-actions">${button(`Save PNG ${icon('camera')}`, 'capture', true)}${button('Back', 'close-photo')}</div></section>
-      <div class="photo-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-      <button class="button photo-restore" data-act="hide-photo" hidden>Show photo controls</button>`;
+    this.overlay.innerHTML = photoControls(this.engine.getPhoto());
   }
 
   private renderResults(): void {
     const r = this.engine.getResult();
     if (!r) return;
     const progression = r.promotion ? `<p class="result-record">${icon('trophy')} Promoted to ${r.promotion}</p>` : '';
-    if (r.details) {
-      // v1.2 modes: a dedicated results screen per mode.
-      const table = r.table ? `<table class="result-table"><thead><tr>${r.table.head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${r.table.rows.map((row, i) => `<tr${i === r.table!.highlight ? ' class="you"' : ''}>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
-      this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" aria-label="Run results">
-        <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${r.title ?? (r.success ? 'Target met' : 'Run ended')}</h1>
-        <div class="stat-grid">${r.details.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
-        ${table}${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
-        <div class="result-reward"><span class="micro">Run earnings</span><strong>+${cr(r.credits)}</strong><span>+${num(r.xp)} XP</span></div>
-        <div class="result-actions">${button(r.nextRound ? `Next round ${icon('drive')}` : `Drive again ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to garage`, 'menu')}</div></section>`;
-      this.reveal(this.overlay.firstElementChild);
-      return;
-    }
+    const table = r.table ? `<table class="result-table"><thead><tr>${r.table.head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${r.table.rows.map((row, i) => `<tr${i === r.table!.highlight ? ' class="you"' : ''}>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
     const title = r.title ?? (r.remaining === null ? 'Drive complete' : r.mode === 'sprint' && r.success ? 'Race won' : r.success ? 'Target met' : 'Run ended');
     const result = r.mode === 'stunt' ? `${r.progress.toFixed(2)} s` : r.mode === 'drift' ? `${num(r.progress)} pts` : time(r.elapsed);
     const runStat = r.mode === 'stunt' ? 'Airtime' : r.mode === 'drift' ? 'Banked drift' : 'Elapsed time';
-    const rows = [['Distance', km(r.distance || r.progress)], ['Score', num(r.score)], [runStat, result], ['Top speed', `${num(r.topSpeedKmh)} km/h`]];
-    if (r.mode === 'sprint') rows.unshift(['Position', `${r.place} / 4`]);
-    if (r.damage?.enabled) rows.push(['Integrity', `${r.damage.final} %`]);
-    this.overlay.innerHTML = `<section class="result-panel" aria-label="Run results">
-      <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}</p><h1>${title}</h1>
+    const rows = r.details ? [...r.details] : [['Distance', km(r.distance)], ['Score', num(r.score)], [runStat, result], ['Top speed', `${num(r.topSpeedKmh)} km/h`]];
+    if (!r.details && r.mode === 'sprint') rows.unshift(['Position', `${r.place} / 4`]);
+    if (r.disabled && !rows.some(([label]) => label === 'Score')) rows.push(['Score', num(r.score)]);
+    if (r.damage?.enabled) {
+      const damage = r.damage;
+      rows.push(['Integrity', `${damage.final}%`], ['Collisions', num(damage.collisions)]);
+      if (damage.bestClean >= 500) rows.push(['Clean streak', `${km(damage.bestClean)}${damage.cleanRecord ? ' · record' : ''}`]);
+      if (damage.flawlessBonus) rows.push(['Flawless bonus', `+${cr(damage.flawlessBonus)}`]);
+    }
+    const outcome = r.disabled ? 'disabled' : r.success ? 'success' : 'complete';
+    const restart = r.nextRound ? 'Next round' : r.disabled ? 'Restart' : 'Drive again';
+    this.overlay.innerHTML = `<section class="result-panel${r.table ? ' has-table' : ''}" data-outcome="${outcome}" aria-label="Run results">
+      <p class="eyebrow">${icon('flag')} ${RUN_MODES[r.mode].name}${r.disabled ? ' · Vehicle disabled' : ''}</p><h1>${title}</h1>
       <div class="stat-grid">${rows.map(([key, val]) => `<div><span class="micro">${key}</span><b>${val}</b></div>`).join('')}</div>
-      ${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
+      ${table}${progression}${r.record ? `<p class="result-record">${icon('flag')} ${r.record}</p>` : ''}
       <div class="result-reward"><span class="micro">Run earnings</span><strong>+${cr(r.credits)}</strong><span>+${num(r.xp)} XP</span></div>
-      <div class="result-actions">${button(`Drive again ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to garage`, 'menu')}</div></section>`;
+      <div class="result-actions">${button(`${restart} ${icon('drive')}`, 'restart', true)}${button(`${icon('back')} Return to menu`, 'menu-home')}</div></section>`;
     this.reveal(this.overlay.firstElementChild);
   }
 
@@ -342,21 +365,26 @@ export class Menus {
 
   private start(mode: RunMode, challengeId?: string): void {
     const options: SessionOptions = { mode, challengeId };
-    if (this.modeDifficulty) options.difficulty = this.modeDifficulty;
+    if (mode !== 'custom' && this.modeDifficulty) options.difficulty = this.modeDifficulty;
     if (mode === 'circuit') options.track = this.track;
     if (mode === 'championship') options.seriesDivision = challengeId === 'crown-run' ? 'legend' : this.seriesDivision || undefined;
     if (mode === 'rival' && this.rivalId) options.rivalId = this.rivalId;
     if (mode === 'arcade') options.arcade = this.arcade;
-    if (mode === 'custom' || mode === 'zen' || mode === 'circuit') {
-      const biome = mode === 'circuit' ? CIRCUITS[this.track].biome : mode === 'zen' ? 'coastal' : this.environment as BiomeId || undefined;
+    if (mode === 'zen' || mode === 'circuit') {
+      const biome = mode === 'circuit' ? CIRCUITS[this.track].biome : 'coastal';
       options.weather = this.weather === 'snow' && !supportsSnow(biome) ? 'dynamic' : this.weather;
       options.timeOfDay = this.timeOfDay;
       options.cycleTime = this.cycleTime;
     }
     if (mode === 'custom') {
-      options.biome = this.environment ? this.environment as BiomeId : undefined;
-      options.trafficDensity = this.traffic ? TRAFFIC_DENSITIES[this.traffic].scale : undefined;
-      options.damage = { intensity: this.damage, recovery: this.recovery };
+      const run = this.engine.getSave().preferences.customRun;
+      options.biome = run.environment || undefined;
+      options.weather = run.weather === 'snow' && !supportsSnow(options.biome) ? 'dynamic' : run.weather;
+      options.timeOfDay = run.timeOfDay;
+      options.cycleTime = run.cycleTime;
+      options.trafficDensity = run.traffic ? TRAFFIC_DENSITIES[run.traffic].scale : undefined;
+      options.drivingDifficulty = run.drivingDifficulty || undefined;
+      options.damage = { intensity: run.damage, recovery: run.recovery };
     }
     this.engine.startSession(options);
   }
@@ -375,6 +403,7 @@ export class Menus {
     }
     this.engine.input.cancelCapture();
     this.garage.stopContinuousEdit();
+    if (this.tab !== tab) this.inspection = null;
     this.tab = tab;
     this.refresh(`nav [data-tab="${tab}"]`);
   }
@@ -426,6 +455,7 @@ export class Menus {
     if (d.garageTab) {
       this.garage.stopContinuousEdit();
       this.garage.tab = d.garageTab as GarageTab;
+      this.inspection = null;
       this.bodyView = 'body';
       this.refresh(`[data-garage-tab="${d.garageTab}"]`);
       this.reveal(this.shell.querySelector('.part-options'));
@@ -474,6 +504,23 @@ export class Menus {
       case 'zoom-in': g.orbitShowroom(0, 0, -0.6); break;
       case 'zoom-out': g.orbitShowroom(0, 0, 0.6); break;
       case 'reset-view': g.resetShowroomView(); break;
+      case 'inspect':
+        if (Object.hasOwn(INSPECTIONS, value)) {
+          this.inspection = value as InspectionId;
+          this.refresh(target);
+          g.resetShowroomView();
+        }
+        break;
+      case 'hotspot': {
+        const details = control.parentElement!.querySelector<HTMLElement>('#studio-inspection')!;
+        details.hidden = !details.hidden;
+        control.setAttribute('aria-expanded', String(!details.hidden));
+        break;
+      }
+      case 'replay-intro':
+        this.setTab('Drive');
+        this.intro.play(false);
+        break;
       case 'reset-dealer':
         this.dealerFilter = { className: '', ownership: 'all', sort: 'catalog' };
         this.dealerIndex = 0;
@@ -534,9 +581,17 @@ export class Menus {
       case 'resume': g.resume(); break;
       case 'restart': g.restart(); break;
       case 'menu': this.returnTab = 'Garage'; g.toMenu(); break;
+      case 'menu-home': this.returnTab = 'Drive'; g.toMenu(); break;
       case 'end-run': g.finishRun(); break;
       case 'photo': g.openPhoto(); break;
       case 'close-photo': g.closePhoto(); break;
+      case 'photo-preset':
+        if (Object.hasOwn(PHOTO_PRESETS, value)) {
+          g.updatePhoto(PHOTO_PRESETS[value as keyof typeof PHOTO_PRESETS]);
+          this.renderPhoto();
+          this.focus(target);
+        }
+        break;
       case 'hide-photo': {
         this.photoHidden = !this.photoHidden;
         this.overlay.querySelector<HTMLElement>('.photo-panel')!.hidden = this.photoHidden;
@@ -575,7 +630,7 @@ export class Menus {
       const output = input.closest('label')?.querySelector('output');
       if (output) output.value = `${Math.round(Number(input.value) * Number(d.scale) * 100) / 100}${d.unit ?? ''}`;
     }
-    if (d.photo) this.engine.updatePhoto({ [d.photo]: Number(input.value) });
+    if (d.photo) this.engine.updatePhoto({ [d.photo]: Number(input.value) }, false);
     else if (d.setting && input.type === 'range') this.engine.updateSettings({ [d.setting]: Number(input.value) });
     else if (d.part && (input.type === 'range' || input.type === 'color')) {
       this.garage.edit({ [d.part]: input.type === 'range' ? Number(input.value) : input.value }, d.part as keyof CustomizationConfig);
@@ -591,24 +646,39 @@ export class Menus {
     const input = event.target as HTMLInputElement;
     const d = input.dataset;
     const g = this.engine;
+    if (d.photo) g.updatePhoto({ [d.photo]: Number(input.value) });
+    if (d.intro === 'enabled') this.intro.enabled = input.checked;
+    if (d.photoAspect && ['sensor', 'wide', 'square'].includes(input.value)) {
+      const aspect = input.value as ReturnType<MidnightEngine['getPhoto']>['aspect'];
+      g.updatePhoto({ aspect });
+      this.overlay.querySelector<HTMLElement>('.photo-matte')!.dataset.aspect = aspect;
+    }
+    if (d.studioPreset && Object.hasOwn(STUDIO_LIGHTING_NAMES, input.value)) {
+      const studioLighting = input.value as StudioLightingId;
+      g.updatePreferences({ studioLighting });
+      g.setShowroomLighting(studioLighting);
+    }
+    if (d.dealerModel) {
+      const index = dealerCars(g, this.dealerFilter).findIndex((car) => car.id === input.value);
+      if (index >= 0) {
+        this.dealerIndex = index;
+        this.refresh('[data-dealer-model]');
+      }
+    }
     if (d.dealer === 'sort' || d.dealer === 'ownership' || d.dealer === 'className') {
       this.dealerFilter[d.dealer] = input.value;
       this.dealerIndex = 0;
       this.compare = false;
       this.refresh(`[data-dealer="${d.dealer}"]`);
     }
+    if (d.run && this.mode === 'custom') {
+      this.setCustomOption(d.run, input.value);
+      return;
+    }
     if (d.run === 'weather') this.weather = input.value as Weather;
     if (d.run === 'timeOfDay') this.timeOfDay = input.value as TimeOfDay;
     if (d.run === 'cycleTime') this.cycleTime = input.value === 'cycle';
-    if (d.run === 'traffic') this.traffic = input.value as TrafficDensity | '';
-    if (d.run === 'environment') {
-      this.environment = input.value;
-      if (this.weather === 'snow' && this.environment && !['snow', 'mountain'].includes(this.environment)) this.weather = 'dynamic';
-      this.refresh('[data-run="environment"]');
-    }
     if (d.run === 'difficulty') this.modeDifficulty = input.value as AiDifficulty | '';
-    if (d.run === 'damage' && isDamageIntensity(input.value)) { this.damage = input.value; this.refresh('[data-run="damage"]'); }
-    if (d.run === 'recovery' && isRecoveryOption(input.value)) this.recovery = input.value;
     if (d.run === 'seriesDivision') {
       this.seriesDivision = input.value as Division | '';
       this.refresh('[data-run="seriesDivision"]');
@@ -626,8 +696,8 @@ export class Menus {
       this.refresh('[data-garage="car"]');
     }
     if (d.part) {
-      if (d.part === 'hood' || d.part === 'splitter') this.bodyView = 'front';
-      if (d.part === 'diffuser' || d.part === 'exhaust' || d.part === 'spoiler') this.bodyView = 'body';
+      if (d.part === 'hood' || d.part === 'splitter') { this.bodyView = 'front'; this.inspection = null; }
+      if (d.part === 'diffuser' || d.part === 'exhaust' || d.part === 'spoiler') { this.bodyView = 'body'; this.inspection = null; }
       if (input.type === 'range' || input.type === 'color') {
         this.onInput(event);
         this.garage.stopContinuousEdit();
@@ -669,4 +739,24 @@ export class Menus {
       }).catch(() => { input.value = ''; this.notify('Choose a valid Midnight save file'); });
     }
   };
+
+  private setCustomOption(key: string, value: string): void {
+    const run = { ...this.engine.getSave().preferences.customRun };
+    switch (key) {
+      case 'environment':
+        run.environment = value as RunPreferences['environment'];
+        if (run.weather === 'snow' && !supportsSnow(run.environment || undefined)) run.weather = 'dynamic';
+        break;
+      case 'weather': run.weather = value as Weather; break;
+      case 'timeOfDay': run.timeOfDay = value as TimeOfDay; break;
+      case 'cycleTime': run.cycleTime = value === 'cycle'; break;
+      case 'traffic': run.traffic = value as RunPreferences['traffic']; break;
+      case 'drivingDifficulty': run.drivingDifficulty = value as RunPreferences['drivingDifficulty']; break;
+      case 'damage': if (isDamageIntensity(value)) run.damage = value; break;
+      case 'recovery': if (isRecoveryOption(value)) run.recovery = value; break;
+      default: return;
+    }
+    this.engine.updatePreferences({ customRun: run });
+    if (key === 'damage' || key === 'environment') this.refresh(`[data-run="${key}"]`);
+  }
 }
