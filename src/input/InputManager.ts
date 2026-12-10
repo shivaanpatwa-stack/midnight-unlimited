@@ -24,12 +24,12 @@ export const ACTIONS: Action[] = [
   'jump', 'camera', 'reset', 'pause', 'lookBack', 'shiftUp', 'shiftDown',
 ];
 
-/** KeyboardEvent.code values. Arrow-key driving layout (bindings version 2). */
+/** KeyboardEvent.code values. WASD + arrow-key driving layout (bindings version 3). */
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
-  accelerate: ['ArrowUp'],
-  brake: ['ArrowDown'],
-  steerLeft: ['ArrowLeft'],
-  steerRight: ['ArrowRight'],
+  accelerate: ['KeyW', 'ArrowUp'],
+  brake: ['KeyS', 'ArrowDown'],
+  steerLeft: ['KeyA', 'ArrowLeft'],
+  steerRight: ['KeyD', 'ArrowRight'],
   handbrake: ['ShiftLeft', 'ShiftRight'],
   nitro: ['KeyE'],
   jump: ['Space'],
@@ -38,12 +38,12 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   pause: ['Escape'],
   lookBack: ['KeyV'],
   // v1.2: only used with manual transmission (automatic is the default).
-  shiftUp: ['KeyW'],
+  shiftUp: ['KeyF'],
   shiftDown: ['KeyQ'],
 };
 
 /** Bump when DEFAULT_BINDINGS changes so saved copies of old defaults are upgraded. */
-export const BINDINGS_VERSION = 2;
+export const BINDINGS_VERSION = 3;
 
 /**
  * Previous default layouts, oldest first. A saved binding that still equals the
@@ -65,6 +65,21 @@ const LEGACY_DEFAULTS: Record<number, Record<Action, string[]>> = {
     lookBack: ['KeyV'],
     shiftUp: [],
     shiftDown: [],
+  },
+  2: {
+    accelerate: ['ArrowUp'],
+    brake: ['ArrowDown'],
+    steerLeft: ['ArrowLeft'],
+    steerRight: ['ArrowRight'],
+    handbrake: ['ShiftLeft', 'ShiftRight'],
+    nitro: ['KeyE'],
+    jump: ['Space'],
+    camera: ['KeyC'],
+    reset: ['KeyR'],
+    pause: ['Escape'],
+    lookBack: ['KeyV'],
+    shiftUp: ['KeyW'],
+    shiftDown: ['KeyQ'],
   },
 };
 
@@ -152,6 +167,9 @@ export class InputManager {
     }
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+    // Cmd shortcuts (Cmd+A, Cmd+S…) are not driving input; macOS also never sends their keyup,
+    // which would leave the letter stuck down.
+    if (e.metaKey && !e.code.startsWith('Meta')) return;
     let bound = false;
     for (const a of ACTIONS) {
       if (!this.bindings[a].includes(e.code)) continue;

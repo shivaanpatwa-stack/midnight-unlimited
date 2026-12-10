@@ -33,9 +33,9 @@ The Garage lets you change paint and finish, wheel design and color, spoiler, fr
 
 | Keyboard | Gamepad | Action |
 | --- | --- | --- |
-| ↑ | RT | Accelerate |
-| ↓ | LT | Brake or reverse |
-| ← / → | Left stick | Steer |
+| W / ↑ | RT | Accelerate |
+| S / ↓ | LT | Brake or reverse |
+| A D / ← → | Left stick | Steer |
 | Shift | A / Cross | Handbrake and drift |
 | E | B / Circle | Nitro |
 | Space | Y / Triangle | Jump while moving |
@@ -43,6 +43,7 @@ The Garage lets you change paint and finish, wheel design and color, spoiler, fr
 | V | Bumpers | Look behind |
 | R | Back / Select | Reset car |
 | Esc | Start | Pause or resume |
+| F / Q | — | Shift up / down (manual transmission only) |
 
 Open **Settings** to remap keys, adjust graphics or audio, show FPS or enable reduced motion. The backquote key or F3 shows the driving performance overlay. Drag the car, use the rotation buttons, or focus the preview and use arrow keys to look around the garage.
 

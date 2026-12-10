@@ -310,7 +310,7 @@ const ASSIST_LABELS: Record<keyof DrivingAssists, [string, string]> = {
   recovery: ['Automatic recovery', 'Keeps speed through minor knocks and resets the car when it is stuck.'],
   drift: ['Drift assist', 'Easier drift entry, holds a steady angle while Shift is held, smooth exit.'],
   stability: ['Stability assist', 'Extra grip and steadier steering during normal driving.'],
-  autoTransmission: ['Automatic transmission', 'Off: change gear yourself with the shift keys (W up, Q down by default).'],
+  autoTransmission: ['Automatic transmission', 'Off: change gear yourself with the shift keys (F up, Q down by default).'],
 };
 
 export function settings(g: MidnightEngine, inRun: boolean): string {

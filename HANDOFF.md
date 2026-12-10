@@ -68,13 +68,13 @@ Game (src/game/Game.ts)  implements MidnightEngine (src/game/EngineAPI.ts)
 
 ## 2. Controls
 
-Default keyboard layout (bindings version 2, `DEFAULT_BINDINGS` in `src/input/InputManager.ts`):
+Default keyboard layout (bindings version 3, `DEFAULT_BINDINGS` in `src/input/InputManager.ts`):
 
 | Key | Action |
 |---|---|
-| ↑ Up Arrow | Accelerate |
-| ↓ Down Arrow | Brake / reverse |
-| ← / → Arrows | Steer |
+| W / ↑ | Accelerate |
+| S / ↓ | Brake / reverse |
+| A D / ← → | Steer |
 | Shift (either) | Handbrake / drift |
 | E | Nitro |
 | Space | Jump |
@@ -82,6 +82,7 @@ Default keyboard layout (bindings version 2, `DEFAULT_BINDINGS` in `src/input/In
 | V | Look behind |
 | R | Reset vehicle |
 | Esc | Pause |
+| F / Q | Shift up / down (manual transmission only) |
 
 Gamepad (standard mapping): RT/LT throttle/brake, left stick steer, A handbrake, B nitro,
 Y jump, X camera, bumpers look back, Back reset, Start pause.
@@ -343,7 +344,7 @@ the car for automated screenshots and tests. They are off by default.
 - **Garage.** Choose from Paint, Wheels, Body, Graphics, Lights and Tuning. Each gets its own framing. Changing the front bumper or spoiler shows the relevant end of the vehicle. Appearance edits are live drafts for each owned car. Undo and Reset operate on the draft, and Equip Look writes the chosen appearance through the existing save system. Drafts last until the page reloads or another save is imported. A run always uses the equipped appearance. Performance upgrades are purchased separately and the price and performance change appear before confirmation.
 - **Dealership.** Browse all eight vehicles, see price, ownership and level requirements, and compare their ratings against the equipped car. Purchase adds a car to the collection. Equip selects it for driving.
 - **Modes and runs.** `RUN_MODES` still defines Endless Drive, Drift Session, Time Attack, AI Sprint Race, Stunt Run, Zen Drive and Custom Run. Custom Run passes environment, weather, and any traffic override through `SessionOptions`. The HUD follows the existing simulation and scoring events. Pause, results, and Photo Mode share the menu styling. Photo Mode hides speed streaks and exports the scene as a PNG.
-- **Settings.** Grip, Balanced and Drift use `HANDLING_MODES` and `HANDLING_LABELS`. Camera distance ranges from 0.8× to 1.3×. The default keys remain Arrows, E, Shift, Space, C, V, R and Esc. Graphics, audio, reduced motion, remapping, and JSON import and export remain available.
+- **Settings.** Grip, Balanced and Drift use `HANDLING_MODES` and `HANDLING_LABELS`. Camera distance ranges from 0.8× to 1.3×. The default keys are WASD or Arrows, E, Shift, Space, C, V, R and Esc. Graphics, audio, reduced motion, remapping, and JSON import and export remain available.
 
 ### Code and verification
 
