@@ -28,7 +28,7 @@ import { Scoring } from './Scoring';
 import { GarageStage } from './GarageStage';
 import { CHALLENGES, DIVISIONS, DIVISION_EVENTS, DIVISION_NAMES, HISTORY_LIMIT, careerDivision, challengeAvailable, divisionIndex, upgradePrice, vehicleAvailable } from './Career';
 import { newRun, RUN_LIMITS, RUN_MODES, type RunDamageSummary, type RunMode, type RunResult } from './Run';
-import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings, ShowroomView } from './EngineAPI';
+import type { MidnightEngine, SessionOptions, Telemetry, DebugInfo, PhotoSettings, ShowroomView, MinimapPoint, MinimapSnapshot } from './EngineAPI';
 import { Road, LANES, CHUNK_LENGTH, type RoadPoint } from '../world/Road';
 import { CLIMATE, SessionClock, SKY_LIGHT, supportsSnow, type ActiveWeather, type Weather } from '../world/Atmosphere';
 import { BIOMES, makeBlend, type BiomeId } from '../world/Biomes';
@@ -42,7 +42,7 @@ import type { AiDifficulty } from '../core/Settings';
 import { PhysicsWorld, type ContactResult } from '../physics/PhysicsWorld';
 import { VehiclePhysics, type PhysicsEvents } from '../physics/VehiclePhysics';
 import { HANDLING_PRESETS } from '../physics/Handling';
-import { TrafficManager } from '../traffic/TrafficManager';
+import { RIVAL_SLOTS, TrafficManager, type RoadAgent } from '../traffic/TrafficManager';
 import { VEHICLES, getVehicleDef, type HandlingStats, type VehicleDef } from '../vehicles/VehicleDefs';
 import { VehicleVisual } from '../vehicles/VehicleBuilder';
 import { COSMETICS, computeStats, cosmeticItems, defaultCustomization, mergeCustomization, type CustomizationConfig, type PerformanceUpgrades } from '../vehicles/Customization';
@@ -53,6 +53,9 @@ import { KEY_WALL_LEFT, KEY_WALL_RIGHT, VehicleIntegrity, displayIntegrity, reso
 const STEP = 1 / 120;
 const MAX_STEPS = 12;
 const REBASE = 800;
+const MINIMAP_STEP = 12; // metres along the road between points
+const MINIMAP_BEHIND = 6;
+const MINIMAP_AHEAD = 30;
 
 /** Test-hook autopilot drives at racing pace in these modes. */
 const RACE_MODES = new Set<RunMode>(['sprint', 'circuit', 'elimination', 'rival', 'championship', 'drag']);
@@ -64,6 +67,11 @@ const BANKED_TARGET_MODES = new Set<RunMode>(['drift', 'stunt']);
 
 /** Car models kept in memory at once (the driven car is always kept on top of this). */
 const MAX_CACHED_VISUALS = 4;
+
+function setMinimapPoint(out: MinimapPoint, frame: RoadPoint, dx: number, dz: number): void {
+  out.right = dx * frame.rx + dz * frame.rz;
+  out.ahead = dx * frame.fx + dz * frame.fz;
+}
 
 export class Game implements MidnightEngine {
   readonly events = new EventBus();
@@ -174,6 +182,15 @@ export class Game implements MidnightEngine {
   private blend = makeBlend();
   private tmpColor = new THREE.Color();
   private pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, fx: 0, fz: 1, rx: -1, rz: 0, slope: 0 };
+  private readonly minimapFrame: RoadPoint = { ...this.pt };
+  private readonly minimapRacers: RoadAgent[] = [];
+  private readonly minimap = {
+    road: Array.from({ length: MINIMAP_BEHIND + MINIMAP_AHEAD + 1 }, () => ({ right: 0, ahead: 0 })),
+    aheadIndex: MINIMAP_BEHIND,
+    playerHeading: 0,
+    rivals: Array.from({ length: RIVAL_SLOTS }, () => ({ right: 0, ahead: 0 })),
+    rivalCount: 0,
+  };
 
   // weather
   private weather: ActiveWeather = 'clear';
@@ -1077,6 +1094,23 @@ export class Game implements MidnightEngine {
 
   getDamage(): Readonly<DamageSnapshot> {
     return this.integrity.state;
+  }
+
+  getMinimap(): MinimapSnapshot {
+    const { roadS, yaw, pos: { x, z } } = this.player;
+    const frame = this.road.pointAt(roadS, this.minimapFrame);
+    const map = this.minimap;
+    map.playerHeading = frame.heading - yaw;
+    for (let i = 0; i < map.road.length; i++) {
+      const point = this.road.pointAt(roadS + (i - map.aheadIndex) * MINIMAP_STEP, this.pt);
+      setMinimapPoint(map.road[i], frame, point.x - x, point.z - z);
+    }
+    const racers = this.traffic.racers(this.minimapRacers);
+    map.rivalCount = racers.length;
+    for (let i = 0; i < racers.length; i++) {
+      setMinimapPoint(map.rivals[i], frame, racers[i].x - x, racers[i].z - z);
+    }
+    return map;
   }
 
   getDebugInfo(): DebugInfo {

@@ -1,12 +1,19 @@
-.hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; color: var(--ink); font-variant-numeric: tabular-nums; --hud-edge: clamp(16px, 3vw, 46px); }
-.hud-route, .hud-score, .hud-speed, .hud-objective, .hud-combos { position: absolute; }
-.hud-route, .hud-score { top: var(--hud-edge); display: grid; gap: 6px; padding: 2px 14px 6px; background: linear-gradient(90deg, var(--hud-scrim), transparent); }
-.hud-route { left: var(--hud-edge); border-left: 2px solid var(--accent-bright); }
+.hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; color: var(--ink); font-variant-numeric: tabular-nums; --hud-edge: clamp(16px, 3vw, 46px); --hud-map-width: clamp(110px, min(18vw, 23vh), 168px); }
+.hud-route, .hud-side, .hud-speed, .hud-objective, .hud-combos { position: absolute; }
+.hud-route, .hud-score { display: grid; gap: 6px; padding: 2px 14px 6px; background: linear-gradient(90deg, var(--hud-scrim), transparent); }
+.hud-route { top: var(--hud-edge); left: var(--hud-edge); max-width: calc(35vw - 2 * var(--hud-edge)); border-left: 2px solid var(--accent-bright); }
 .hud-route strong { font-size: clamp(16px, 2vw, 28px); font-weight: 500; letter-spacing: -.035em; }
 .hud-route [data-read='mode'] { color: var(--ink); }
 .hud-route [data-read='conditions'] { color: var(--muted); }
-.hud-score { right: var(--hud-edge); text-align: right; border-right: 1px solid var(--line-strong); background: linear-gradient(270deg, var(--hud-scrim), transparent); }
+.hud-side { top: var(--hud-edge); right: var(--hud-edge); display: grid; gap: 6px; justify-items: end; }
+.hud-score { text-align: right; border-right: 1px solid var(--line-strong); background: linear-gradient(270deg, var(--hud-scrim), transparent); }
 .hud-score strong { font-size: clamp(20px, 2.5vw, 34px); line-height: 1; font-weight: 500; }
+.hud-map { width: var(--hud-map-width); margin: 0; background: var(--hud-scrim); border: 1px solid var(--line); }
+.hud-map canvas { display: block; width: 100%; height: auto; }
+.hud-map figcaption { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-top: 1px solid var(--line); font-size: 9px; letter-spacing: .05em; white-space: nowrap; }
+.hud-map figcaption span { display: flex; align-items: center; gap: 4px; }
+.hud-map figcaption i { width: 8px; height: 9px; background: var(--ink); clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
+.hud-map [data-map-rivals] i { width: 7px; height: 7px; background: var(--accent-bright); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .hud-objective { top: var(--hud-edge); left: 50%; transform: translateX(-50%); width: min(30vw, 308px); min-width: 190px; padding: 11px 14px; border-top: 1px solid var(--line-strong); background: linear-gradient(180deg, var(--hud-scrim), transparent); }
 .objective-detail, .objective-readout { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .objective-detail strong { color: var(--ink); white-space: nowrap; }
@@ -48,12 +55,15 @@
 .hud-popups { display: flex; flex-direction: column-reverse; gap: 3px; }
 .hud-popups > div { display: flex; justify-content: space-between; gap: 8px; padding: 7px 9px; border-left: 1px solid var(--line-strong); background: linear-gradient(90deg, var(--hud-scrim), transparent); font-size: 12px; animation: combo-in .2s ease-out both; }
 @keyframes combo-in { from { opacity: 0; transform: translateX(-9px); } }
-.hud-fps { position: absolute; right: var(--hud-edge); top: calc(var(--hud-edge) + 78px); }
+.hud-fps:empty { display: none; }
 .hud-debug { position: absolute; left: var(--hud-edge); top: calc(var(--hud-edge) + 78px); background: var(--shade); font-size: 11px; padding: 10px; color: var(--muted); }
 .zen-hud .hud-score > :not([data-read='distance']), .zen-hud .hud-combos { display: none; }
 @media (max-width: 650px) {
+  .hud-event { position: absolute; inset: var(--hud-edge) calc(var(--hud-edge) + var(--hud-map-width) + 12px) auto var(--hud-edge); display: grid; gap: 8px; }
+  .hud-route, .hud-objective { position: static; max-width: none; min-width: 0; width: auto; transform: none; }
   .hud-route, .hud-score { padding-inline: 7px; }
-  .hud-objective { top: calc(var(--hud-edge) + 67px); width: 44%; }
+  .hud-objective { padding: 8px; }
+  .countdown { top: max(33%, calc(var(--hud-edge) + var(--hud-map-width) + 36px)); }
   .speed-row { gap: 6px; }
   .speed-figure { gap: 6px; }
   .hud-speed { padding-inline: 10px; }

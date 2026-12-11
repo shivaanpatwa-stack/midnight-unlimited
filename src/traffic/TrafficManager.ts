@@ -299,8 +299,13 @@ export class TrafficManager {
   }
 
   /** Active, non-eliminated rival racers. */
-  racers(): RoadAgent[] {
-    return this.agents.filter((a) => a.active && a.rival && a.brain && !a.eliminated);
+  racers(out: RoadAgent[] = []): RoadAgent[] {
+    out.length = 0;
+    for (let i = this.maxCount; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      if (a.active && a.brain && !a.eliminated) out.push(a);
+    }
+    return out;
   }
 
   /** Knock a rival out (Elimination): it lifts off and pulls over to the right, then leaves. */

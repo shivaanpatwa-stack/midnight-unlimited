@@ -89,6 +89,20 @@ export interface Telemetry {
   shiftLight: number;
 }
 
+/** Position in metres from the player, oriented along the road. */
+export interface MinimapPoint {
+  right: number;
+  ahead: number;
+}
+
+export interface MinimapSnapshot {
+  readonly road: readonly Readonly<MinimapPoint>[];
+  readonly aheadIndex: number;
+  readonly playerHeading: number;
+  readonly rivals: readonly Readonly<MinimapPoint>[];
+  readonly rivalCount: number;
+}
+
 export interface DebugInfo {
   activeChunks: number;
   chunkPool: number;
@@ -179,6 +193,8 @@ export interface MidnightEngine {
 
   // ---- read-only state ----
   getTelemetry(): Telemetry;
+  /** Local road preview and active AI racers. The points are reused between calls. */
+  getMinimap(): MinimapSnapshot;
   getDebugInfo(): DebugInfo;
   /**
    * v1.3: read-only vehicle integrity snapshot (see game/damage/DamageTypes.ts). Cheap, safe to

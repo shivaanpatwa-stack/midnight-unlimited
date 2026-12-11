@@ -3,6 +3,7 @@ import type { MidnightEngine } from '../game/EngineAPI';
 import { RUN_MODES } from '../game/Run';
 import { icon } from './Presentation';
 import { IntegrityHud } from './IntegrityHud';
+import { MinimapHud } from './MinimapHud';
 import './Hud.css';
 
 const RPM_SEGMENTS = 22;
@@ -17,6 +18,7 @@ export class Hud {
   private readonly objective: HTMLElement;
   private readonly scoreHud: HTMLElement;
   private readonly integrity = new IntegrityHud();
+  private readonly minimap = new MinimapHud();
   private readonly cache = new Map<string, string>();
   private timer = 0;
   private go = 0;
@@ -28,13 +30,18 @@ export class Hud {
     this.root.className = 'hud';
     this.root.hidden = true;
     this.root.innerHTML = `
-      <div class="hud-route"><span class="micro" data-read="mode"></span><strong data-read="route"></strong><span class="micro" data-read="conditions"></span></div>
-      <div class="hud-score"><span class="micro" data-read="score-label">Score</span><strong data-read="score"></strong><span class="micro" data-read="distance"></span></div>
-      <div class="hud-objective" hidden>
-        <div class="objective-detail"><span data-read="objective-label"></span><strong data-read="objective-time"></strong></div>
-        <div class="objective-track"><i data-read="progress"></i></div>
-        <div class="objective-readout"><span data-read="objective-progress"></span><b data-read="position"></b></div>
-        <div class="objective-lines" data-read="objective-lines"></div>
+      <div class="hud-event">
+        <div class="hud-route"><span class="micro" data-read="mode"></span><strong data-read="route"></strong><span class="micro" data-read="conditions"></span></div>
+        <div class="hud-objective" hidden>
+          <div class="objective-detail"><span data-read="objective-label"></span><strong data-read="objective-time"></strong></div>
+          <div class="objective-track"><i data-read="progress"></i></div>
+          <div class="objective-readout"><span data-read="objective-progress"></span><b data-read="position"></b></div>
+          <div class="objective-lines" data-read="objective-lines"></div>
+        </div>
+      </div>
+      <div class="hud-side">
+        <div class="hud-score"><span class="micro" data-read="score-label">Score</span><strong data-read="score"></strong><span class="micro" data-read="distance"></span></div>
+        <div class="hud-fps micro" data-read="fps"></div>
       </div>
       <div class="countdown" role="status" aria-live="polite" hidden><div class="start-lights" aria-hidden="true"><i></i><i></i><i></i></div><span data-read="countdown"></span><span class="countdown-event" data-read="countdown-event"></span></div>
       <div class="hud-combos"><div class="hud-drift" hidden><span class="micro">Drift chain</span><div><strong data-read="drift"></strong><b data-read="multiplier"></b></div></div><div class="hud-popups"></div></div>
@@ -44,7 +51,6 @@ export class Hud {
         <div class="speed-row"><div class="speed-figure"><strong data-read="speed">0</strong><span class="micro" data-read="unit">KM/H</span></div><div class="gear-figure"><span class="micro">Gear</span><b data-read="gear">N</b></div></div>
         <div class="hud-nitro"><span class="micro">${icon('drive')} Nitro</span><div class="nitro-track"><i data-read="nitro"></i></div><span class="micro" data-read="nitro-percent"></span></div>
       </div>
-      <div class="hud-fps micro" data-read="fps"></div>
       <pre class="hud-debug" data-read="debug" hidden></pre>`;
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-read]')) this.nodes[node.dataset.read!] = node;
     this.rpm = this.root.querySelectorAll('.rpm i');
@@ -52,6 +58,7 @@ export class Hud {
     this.countdown = this.root.querySelector('.countdown')!;
     this.objective = this.root.querySelector('.hud-objective')!;
     this.scoreHud = this.root.querySelector('.hud-score')!;
+    this.root.querySelector('.hud-side')!.prepend(this.minimap.root);
     this.root.append(this.integrity.root);
     parent.append(this.root);
     engine.events.on('session:start', () => {
@@ -132,6 +139,7 @@ export class Hud {
     this.timer += dt;
     if (this.timer < 1 / 30) return;
     this.timer = 0;
+    this.minimap.update(g.getMinimap());
     const t = g.getTelemetry();
     // The cockpit has its own speed, gear, RPM and nitro gauges (not shown while looking behind).
     this.root.classList.toggle('cockpit-hud', t.cameraMode === 'cockpit' && !g.input.isDown('lookBack'));
