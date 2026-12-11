@@ -20,7 +20,8 @@ import { ASSIST_TUNING, DIFFICULTY_ASSISTS, GRAPHICS_PRESETS, TRAFFIC_DENSITIES,
 import { Rng, clamp, damp, lerp } from '../core/rng';
 import { InputManager, BINDINGS_VERSION, type DriveInput } from '../input/InputManager';
 import { Storage, type PlayerPreferences, type SaveData } from '../persistence/Storage';
-import { CameraRig, type CameraMode } from '../camera/CameraRig';
+import { CAMERA_NAMES, CameraRig, type CameraMode } from '../camera/CameraRig';
+import { Cockpit } from '../vehicles/Cockpit';
 import { Effects } from '../effects/Effects';
 import { AudioEngine } from '../audio/AudioEngine';
 import { Scoring } from './Scoring';
@@ -92,6 +93,11 @@ export class Game implements MidnightEngine {
   private readonly photoCamera = new THREE.PerspectiveCamera(42, 1, 0.1, 2200);
   private get photo(): PhotoSettings { return this.storage.data.preferences.photo; }
   private readonly cameraTarget = new THREE.Vector3();
+  /** Driver's-eye interior of the current car (built the first time the cockpit view is used). */
+  private cockpit: Cockpit | null = null;
+  private cockpitKey = '';
+  private cockpitCar: VehicleVisual | null = null;
+  private readonly eye = new THREE.Vector3();
   private run = newRun('endless', null);
   private result: RunResult | null = null;
   private bankedDrift = 0;
@@ -408,6 +414,7 @@ export class Game implements MidnightEngine {
   private createPlayer(id: string): void {
     const def = getVehicleDef(id);
     const old = this.player;
+    this.hideCockpit();
     if (this.visual) this.scene.remove(this.visual.root);
     this.visual = this.getVisual(def.id);
     this.scene.add(this.visual.root);
@@ -729,6 +736,7 @@ export class Game implements MidnightEngine {
   private showVehicle(id: string): void {
     if (this.showroomVehicleId !== id) this.clearCustomizationPreview();
     this.showroomVehicleId = id;
+    this.hideCockpit();
     const visual = this.getVisual(id);
     visual.setIntegrityAppearance();
     this.garage.show(visual, getVehicleDef(id).body);
@@ -1135,7 +1143,7 @@ export class Game implements MidnightEngine {
       else if (this._state === 'playing' || this._state === 'paused') this.togglePause();
     }
     if (this._state === 'playing') {
-      if (inp.wasPressed('camera')) this.rig.cycle();
+      if (inp.wasPressed('camera')) this.events.emit('camera:change', { name: CAMERA_NAMES[this.rig.cycle()] });
       if (inp.wasPressed('reset') && this.run.countdown <= 0) this.resetVehicle();
       if (inp.wasPressed('jump') && this.run.countdown <= 0 && this.player.jump()) this.audio.whoosh();
       if (inp.wasPressed('shiftUp')) this.player.requestShift(1);
@@ -1418,8 +1426,11 @@ export class Game implements MidnightEngine {
     const headlights = this.clock.daylight < 0.68 || this.tunnelBlend > 0.25 || this.mist > 0.45;
     v.setLights(this.brakeLight, headlights, damage.lights, this.time, reducedMotion || this._state === 'photo');
     v.setUnderglowPulse(reducedMotion ? 0 : this.time);
-    // Ghost flicker after reset.
-    v.root.visible = this._state === 'photo' || reducedMotion || this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
+    const inCockpit = this.rig.mode === 'cockpit' && !this.rig.lookBack && this._state !== 'photo';
+    if (inCockpit) this.showCockpit(v);
+    else this.hideCockpit();
+    // Ghost flicker after reset (not from the driver's seat, where it would blank the interior).
+    v.root.visible = inCockpit || this._state === 'photo' || reducedMotion || this.ghostTimer <= 0 || Math.floor(this.ghostTimer * 10) % 2 === 0;
     v.root.updateMatrixWorld(true);
     if (dt > 0) {
       this.effects.updateCar(dt, v, p, o, this.wetness, reducedMotion || !st.speedEffects);
@@ -1497,6 +1508,10 @@ export class Game implements MidnightEngine {
       hoodH: def.body.hoodH,
       noseH: def.body.noseH,
       roofH: def.body.roofH,
+      windshieldZ: def.body.windshieldZ,
+      suspension: p.suspension,
+      steer: this.driveInput.steer,
+      eye: inCockpit && this.cockpit ? v.body.localToWorld(this.eye.copy(this.cockpit.eye)) : null,
     });
     let camera = this.rig.camera;
     if (this._state === 'photo') {
@@ -1514,13 +1529,24 @@ export class Game implements MidnightEngine {
         camera.updateProjectionMatrix();
       }
     }
+    if (inCockpit && this.cockpit) {
+      this.cockpit.update(dtReal, {
+        speed: p.speed * 3.6 * (st.units === 'mph' ? 0.621371 : 1),
+        unit: st.units === 'mph' ? 'MPH' : 'KM/H',
+        gear: p.gear, moving: p.speed >= 0.5, manual: !p.assists.autoTransmission, rpm: p.rpm, shiftLight: p.shiftLight,
+        nitro: p.nitro / p.stats.nitroCapacity, nitroActive: p.nitroActive,
+        steer: this.driveInput.steer, handbrake: p.handbrake, headlights, damage,
+        daylight: this.clock.daylight, tunnel: this.tunnelBlend, roadS: p.roadS, roadD: p.roadD, agents: this.traffic.agents,
+        reducedMotion,
+      });
+    }
     this.scene.environmentIntensity = st.reflections ? 0.76 : 0;
     this.sky.update(camera, Math.max(dtReal, 0.0001), this.fog.color, this.clouds, this.clock);
     this.mats.setAtmosphere(this.clock.daylight, this.snowIntensity);
     const calm = reducedMotion || this._state === 'photo';
     this.effects.update(dt, o, camera, p.vel, p.speed, p.nitroActive, this.rainIntensity * (1 - this.tunnelBlend), this.time, calm, st.speedEffects, this.snowIntensity * (1 - this.tunnelBlend));
     this.nitroBlur += ((p.nitroActive ? 1 : 0) - this.nitroBlur) * damp(3, Math.max(dtReal, 0.001));
-    this.renderer.setMotionBlur(st.motionBlur && !calm && this._state === 'playing' ? clamp((p.speed - 28) / 50, 0, 1) ** 1.5 * 0.032 + this.nitroBlur * 0.014 : 0);
+    this.renderer.setMotionBlur(st.motionBlur && !calm && this._state === 'playing' ? clamp((p.speed - 28) / 50, 0, 1) ** 1.5 * (inCockpit ? 0.01 : 0.032) + this.nitroBlur * (inCockpit ? 0.005 : 0.014) : 0);
     this.renderer.setBloomStrength(calm && this._state !== 'photo' ? 0.19 : 0.26 + this.nitroBlur * 0.05 + this.tunnelBlend * 0.03);
 
     // ---- audio ----
@@ -1540,6 +1566,27 @@ export class Game implements MidnightEngine {
       this.saveTimer = 0;
       this.saveStats();
     }
+  }
+
+  private showCockpit(v: VehicleVisual): void {
+    const key = `${this.vehicleId}:${this.getCustomization().primaryColor}`;
+    if (!this.cockpit || this.cockpitKey !== key) {
+      this.cockpit?.dispose();
+      this.cockpit = new Cockpit(getVehicleDef(this.vehicleId), v.sampler, this.getCustomization().primaryColor);
+      this.cockpitKey = key;
+    }
+    if (this.cockpitCar === v && this.cockpit.root.parent === v.body) return;
+    this.hideCockpit();
+    this.cockpitCar = v;
+    v.body.add(this.cockpit.root);
+    v.setCockpitView(true);
+  }
+
+  private hideCockpit(): void {
+    if (!this.cockpitCar) return;
+    this.cockpit?.root.removeFromParent();
+    this.cockpitCar.setCockpitView(false);
+    this.cockpitCar = null;
   }
 
   private saveStats(): void {

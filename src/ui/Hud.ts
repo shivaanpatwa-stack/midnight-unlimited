@@ -64,6 +64,17 @@ export class Hud {
     engine.events.on('jump:land', (e) => { if (e.bonus) this.popup(`${e.airtime.toFixed(2)} s airtime`, e.bonus); });
     engine.events.on('drift:end', (e) => this.popup(e.banked ? 'Drift banked' : 'Drift lost', e.banked ? e.score : 0, e.multiplier));
     engine.events.on('mode:popup', (e) => this.popup(e.text, 0, 1, e.value, e.kind));
+    const cameraLabel = document.createElement('div');
+    cameraLabel.className = 'hud-camera';
+    cameraLabel.setAttribute('role', 'status');
+    this.root.append(cameraLabel);
+    let cameraTimer = 0;
+    engine.events.on('camera:change', ({ name }) => {
+      cameraLabel.textContent = name;
+      cameraLabel.classList.add('on');
+      window.clearTimeout(cameraTimer);
+      cameraTimer = window.setTimeout(() => cameraLabel.classList.remove('on'), 1400);
+    });
     engine.events.on('collision', ({ impact }) => {
       if (impact < 9 || !engine.getSettings().speedEffects || engine.getSettings().reducedMotion || this.motion.matches) return;
       this.root.animate([{ boxShadow: 'inset 0 0 78px #b92e494d' }, { boxShadow: 'inset 0 0 78px transparent' }], { duration: 290 });
@@ -122,6 +133,8 @@ export class Hud {
     if (this.timer < 1 / 30) return;
     this.timer = 0;
     const t = g.getTelemetry();
+    // The cockpit has its own speed, gear, RPM and nitro gauges (not shown while looking behind).
+    this.root.classList.toggle('cockpit-hud', t.cameraMode === 'cockpit' && !g.input.isDown('lookBack'));
     const r = g.getRun();
     const zen = r.mode === 'zen';
     this.root.classList.toggle('zen-hud', zen);

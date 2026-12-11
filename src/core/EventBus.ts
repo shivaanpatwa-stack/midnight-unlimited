@@ -35,6 +35,7 @@ export interface GameEvents extends DamageEvents {
   /** quality: 1 perfect manual shift, 0 other manual shift, -1 automatic. */
   'gear:shift': { gear: number; up: boolean; quality: number };
   /** v1.2 mode messages (checkpoint +time, gate missed, eliminated...). */
+  'camera:change': { name: string };
   'mode:popup': { text: string; value: string; kind: 'good' | 'bad' | 'info' };
 }
 

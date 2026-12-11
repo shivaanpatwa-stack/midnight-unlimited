@@ -110,7 +110,7 @@ export const DIFFICULTY_LABELS: Record<DrivingDifficulty, string> = {
 };
 
 export interface DrivingAssists {
-  /** Helps the car follow ordinary corners and straightens it after lane changes. */
+  /** Softer key taps and extra turn-in while steering into a bend. Never steers by itself. */
   steering: boolean;
   /** Quick recovery after collisions and automatic reset when stuck. */
   recovery: boolean;
@@ -134,12 +134,8 @@ export const DIFFICULTY_ASSISTS: Record<DrivingDifficulty, DrivingAssists> = {
  * An assist that is switched off contributes nothing regardless of these numbers.
  */
 export interface AssistTuning {
-  /** Fraction of the road's own curvature added to the steering (0..1). */
+  /** Fraction of the road's own curvature added while the player steers into a bend (0..1). */
   curveAssist: number;
-  /** Heading correction toward the road when no steering is applied (1/s). */
-  straighten: number;
-  /** With no key pressed, how much of the rest of a bend the car follows by itself (0..1). */
-  idleFollow: number;
   /** Extra lateral grip multiplier in normal driving (0 = none). */
   stability: number;
   /** Drift entry help, angle holding and exit smoothing (0..1). */
@@ -153,9 +149,9 @@ export interface AssistTuning {
 }
 
 export const ASSIST_TUNING: Record<DrivingDifficulty, AssistTuning> = {
-  casual: { curveAssist: 0.55, straighten: 4.2, idleFollow: 0.85, stability: 0.4, drift: 1, collisionLoss: 0.35, stuckDelay: 1.2, impactRecovery: 1 },
-  arcade: { curveAssist: 0.32, straighten: 3.2, idleFollow: 0.45, stability: 0.22, drift: 0.65, collisionLoss: 0.6, stuckDelay: 2, impactRecovery: 0.65 },
-  expert: { curveAssist: 0.12, straighten: 1.2, idleFollow: 0.15, stability: 0.08, drift: 0.3, collisionLoss: 0.9, stuckDelay: 3.5, impactRecovery: 0.3 },
+  casual: { curveAssist: 0.4, stability: 0.4, drift: 1, collisionLoss: 0.35, stuckDelay: 1.2, impactRecovery: 1 },
+  arcade: { curveAssist: 0.2, stability: 0.22, drift: 0.65, collisionLoss: 0.6, stuckDelay: 2, impactRecovery: 0.65 },
+  expert: { curveAssist: 0.08, stability: 0.08, drift: 0.3, collisionLoss: 0.9, stuckDelay: 3.5, impactRecovery: 0.3 },
 };
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard' | 'expert';

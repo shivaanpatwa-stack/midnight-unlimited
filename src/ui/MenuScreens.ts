@@ -1,3 +1,4 @@
+import { CAMERA_MODES, CAMERA_NAMES } from '../camera/CameraRig';
 import { achievements, careerCompletion, careerDivision, careerLevel, challengeAvailable, CHALLENGES, DIVISIONS, DIVISION_EVENTS, DIVISION_NAMES, divisionIndex, levelThreshold, masteryLevel, vehicleAvailable, vehicleDivision } from '../game/Career';
 import type { MidnightEngine } from '../game/EngineAPI';
 import { MODE_CATEGORIES, RUN_MODES, type ModeCategory, type RunMode } from '../game/Run';
@@ -16,7 +17,7 @@ import { button, cap, cr, icon, iconButton, km, modeImage, modeVisuals, num, ran
 
 const ACTION_LABELS: Record<Action, string> = {
   accelerate: 'Accelerate', brake: 'Brake / reverse', steerLeft: 'Steer left', steerRight: 'Steer right',
-  handbrake: 'Handbrake / drift', nitro: 'Nitro', jump: 'Jump', camera: 'Change camera',
+  handbrake: 'Handbrake / drift', nitro: 'Nitro', jump: 'Jump', camera: 'Next camera (9 views)',
   reset: 'Reset car', pause: 'Pause', lookBack: 'Look behind',
   shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)',
 };
@@ -306,7 +307,7 @@ export function challengeScreen(engine: MidnightEngine): string {
 }
 
 const ASSIST_LABELS: Record<keyof DrivingAssists, [string, string]> = {
-  steering: ['Steering assist', 'Helps through ordinary corners and straightens the car after a lane change.'],
+  steering: ['Steering assist', 'Smooths short taps and adds a little help while you steer into a bend. It never steers for you.'],
   recovery: ['Automatic recovery', 'Keeps speed through minor knocks and resets the car when it is stuck.'],
   drift: ['Drift assist', 'Easier drift entry, holds a steady angle while Shift is held, smooth exit.'],
   stability: ['Stability assist', 'Extra grip and steadier steering during normal driving.'],
@@ -347,12 +348,13 @@ export function settings(g: MidnightEngine, inRun: boolean): string {
     </div><div class="bindings"><h2>Keyboard controls</h2>
       ${ACTIONS.map((a) => `<div class="form-row"><span>${ACTION_LABELS[a]}</span><button class="button key" data-bind="${a}">${g.input.bindings[a].map(keyName).join(' / ') || 'Unbound'}</button></div>`).join('')}
       ${button('Reset controls', 'reset-keys')}
+      <p class="setting-help">Camera views: ${CAMERA_MODES.map((m) => CAMERA_NAMES[m]).join(', ')}. Hold ${g.input.bindings.lookBack.map(keyName).join(' / ') || 'look behind'} to look behind.</p>
       <h2>Controller</h2><p>Triggers drive, left stick steers. A drifts, B boosts, Y jumps, X switches camera. Bumpers look behind, Back resets, Start pauses.</p>
     </div></div>`;
 }
 
 export function difficultyHelp(mode: UserSettings['difficulty']): string {
-  if (mode === 'casual') return 'Strong steering help, very forgiving knocks and quick automatic recovery.';
+  if (mode === 'casual') return 'Extra help while you steer, very forgiving knocks and quick automatic recovery.';
   if (mode === 'expert') return 'Light help only. Steering, drift and stability assists start switched off.';
   return 'Balanced help for keyboard driving. Choosing a difficulty resets the assist switches below.';
 }

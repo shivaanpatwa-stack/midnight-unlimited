@@ -275,18 +275,10 @@ export class VehiclePhysics {
       const shaped = as.steering ? input.steer * (0.4 + 0.6 * steerMag) : input.steer;
       let normalTarget = -shaped * authority * dir;
       if (as.steering && dir > 0 && absV > 3 && this.impactTimer <= 0.3) {
-        // Curve feed-forward: part of the yaw rate needed to follow the road. Full help
-        // when steering into the bend or not steering; little when steering out of it.
+        // Cornering help only ever adds to the player's own steering into a bend, in
+        // proportion to it. With no steering input the car is never turned for them.
         const follow = this.curvatureAt(this.roadS) * vF;
-        const into = steerMag < 0.08 || Math.sign(-input.steer) === Math.sign(follow);
-        normalTarget += follow * tune.curveAssist * (into ? 1 : 0.25);
-        // Straightening: once the key is released, ease the nose back parallel to the road
-        // (ends lane changes cleanly instead of drifting toward the barrier).
-        const idle = 1 - smoothstep(0.02, 0.16, steerMag);
-        if (idle > 0 && Math.abs(he) < 0.6) {
-          normalTarget += follow * (1 - tune.curveAssist) * tune.idleFollow * idle;
-          normalTarget -= clamp(he - this.wallAway, -0.3, 0.3) * tune.straighten * idle * clamp(absV / 12, 0, 1);
-        }
+        if (Math.sign(-input.steer) === Math.sign(follow)) normalTarget += follow * tune.curveAssist * steerMag;
       }
       if (as.recovery && this.impactTimer > 0 && dir > 0 && Math.abs(he) < 1.2 && steerMag < 0.5) {
         // After a knock: steer the nose back toward the road direction.

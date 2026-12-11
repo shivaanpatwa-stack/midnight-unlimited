@@ -279,6 +279,11 @@ export class VehicleVisual {
   private tipMaterial: THREE.MeshStandardMaterial;
   private plateMap: THREE.CanvasTexture | null = null;
   rideOffset = 0;
+  /** Meshes that would block the driver's-eye view; hidden while the cockpit is shown. */
+  private readonly cabinParts: THREE.Mesh[] = [];
+  private bodyMesh: THREE.Mesh;
+  private hoodMesh: THREE.Mesh | null = null;
+  private hoodLining: THREE.Mesh | null = null;
   private liveryUniform = { value: 0 };
   private decalUniform = { value: 0 };
   private graphicColor = { value: new THREE.Color() };
@@ -384,6 +389,7 @@ export class VehicleVisual {
     const bodyMesh = new THREE.Mesh(bodyShell(s, 1), [this.paint, well]);
     bodyMesh.castShadow = shadows;
     this.body.add(bodyMesh);
+    this.bodyMesh = bodyMesh;
     const gh = greenhouse(s, 1);
     const ghPos = gh.attributes.position;
     const uv = new Float32Array(ghPos.count * 2);
@@ -415,11 +421,13 @@ export class VehicleVisual {
     const dashZ = b.windshieldZ - 0.32;
     seatParts.push(box(base.w * 1.8, 0.16, 0.42, 0, s.cabinBase(dashZ).y - 0.08, dashZ));
     seatParts.push(box(0.22, 0.18, 0.9, 0, b.clearance + 0.3, seatZ + 0.2));
-    this.body.add(new THREE.Mesh(merge(seatParts), seatMat));
+    const seats = new THREE.Mesh(merge(seatParts), seatMat);
+    this.body.add(seats);
     const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.022, 8, 24), trim);
     wheel.position.set(seatX, s.cabinBase(dashZ).y - 0.02, dashZ - 0.25);
     wheel.rotation.x = -0.45;
     this.body.add(wheel);
+    this.cabinParts.push(bodyMesh, cabin, tub, seats, wheel);
 
     // ---- surface details ----
     const lay = layoutDetails(s, bodyMesh, cabin, true);
@@ -502,6 +510,7 @@ export class VehicleVisual {
     // ---- v1.2 body features (data-driven from BodyStyle) ----
     const W = b.width;
     if (st.roof === 'open') {
+      const before = this.body.children.length;
       // Open cockpit: a dark tub opening on the body top, seat backs, headrests and the wheel.
       const z0 = b.rearGlassZ + 0.08, z1 = b.windshieldZ - 0.1, n = 12;
       const verts: number[] = [], idx: number[] = [];
@@ -536,6 +545,8 @@ export class VehicleVisual {
         }
         this.body.add(new THREE.Mesh(merge(hoops), chrome));
       }
+      // The closed-top stand-in would cover the real dashboard in the driver's view.
+      for (const o of this.body.children.slice(before)) this.cabinParts.push(o as THREE.Mesh);
     }
     if (st.roofRack) {
       const zA = b.roofFrontZ - 0.12, zB = b.roofRearZ + 0.12, y = b.roofH + 0.07;
@@ -799,6 +810,37 @@ export class VehicleVisual {
     if (!g) return;
     this.bumper = new THREE.Mesh(g, this.secondary);
     this.body.add(this.bumper);
+  }
+
+  /**
+   * Driver's-eye view: hide the closed body shell and rough cabin, keeping only the bonnet
+   * (a subset of the same shell, so paint and livery match). The Cockpit supplies the rest.
+   */
+  setCockpitView(on: boolean): void {
+    if (on && !this.hoodMesh) {
+      const src = this.bodyMesh.geometry;
+      const pos = src.attributes.position;
+      const index = src.index!;
+      const paint = src.groups[0];
+      const zMin = this.shape.windshieldZ - 0.06;
+      const keep: number[] = [];
+      for (let i = paint.start; i < paint.start + paint.count; i += 3) {
+        const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+        if (pos.getZ(a) > zMin && pos.getZ(b) > zMin && pos.getZ(c) > zMin) keep.push(a, b, c);
+      }
+      const g = new THREE.BufferGeometry();
+      for (const name of Object.keys(src.attributes)) g.setAttribute(name, src.attributes[name]);
+      g.setIndex(keep);
+      this.hoodMesh = new THREE.Mesh(g, this.paint);
+      this.hoodMesh.castShadow = this.bodyMesh.castShadow;
+      this.body.add(this.hoodMesh);
+      // Dark inside of the shell, so the wheels and road never show underneath the bonnet.
+      this.hoodLining = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x030304, side: THREE.BackSide }));
+      this.body.add(this.hoodLining);
+    }
+    if (this.hoodMesh) this.hoodMesh.visible = on;
+    if (this.hoodLining) this.hoodLining.visible = on;
+    for (const part of this.cabinParts) part.visible = !on;
   }
 
   /** Visual state updates (called every render frame). */

@@ -1,13 +1,55 @@
 /**
- * Camera modes: chase, cinematic chase, hood, bumper, plus look-behind
- * (rear view) on any mode. All motion is frame-rate independent damping,
+ * Camera modes: five chase framings, a cinematic chase, hood, bumper and the driver's
+ * seat, plus look-behind (rear view) on any mode. All motion is frame-rate independent damping,
  * so it is smooth at any refresh rate.
  */
 import * as THREE from 'three';
 import { clamp, damp, lerp, noise1D } from '../core/rng';
 
-export type CameraMode = 'chase' | 'cinematic' | 'hood' | 'bumper';
-export const CAMERA_MODES: CameraMode[] = ['chase', 'cinematic', 'hood', 'bumper'];
+export type CameraMode = 'chase' | 'close' | 'wide' | 'low' | 'hood' | 'bumper' | 'cockpit' | 'cinematic' | 'high';
+export const CAMERA_MODES: CameraMode[] = ['chase', 'close', 'wide', 'low', 'hood', 'bumper', 'cockpit', 'cinematic', 'high'];
+export const CAMERA_NAMES: Record<CameraMode, string> = {
+  chase: 'Standard chase', close: 'Close chase', wide: 'Wide chase', low: 'Low road', hood: 'Hood', bumper: 'Bumper',
+  cockpit: 'Cockpit', cinematic: 'Cinematic chase', high: 'High chase',
+};
+
+/** Framing and character of a third-person view. Switching views blends between these numbers. */
+interface ChaseView {
+  /** Distance behind the car, and how much further back at top speed (m). */
+  dist: number;
+  distSpeed: number;
+  /** Camera height, and height lost at top speed (m). */
+  height: number;
+  heightSpeed: number;
+  /** Where the camera looks: height and distance ahead of the car (m). */
+  lookH: number;
+  ahead: number;
+  aheadSpeed: number;
+  fov: number;
+  /** Strength of the speed / nitro FOV widening. */
+  fovGain: number;
+  /** How quickly the camera swings behind the car, and follows it (1/s). */
+  yawRate: number;
+  follow: number;
+  /** How much the camera shows the car's side in a drift. */
+  drift: number;
+  /** Acceleration / braking sway, and cornering sway. */
+  surge: number;
+  sway: number;
+  /** Height change while cornering hard or sliding (cinematic movement, m). */
+  lift: number;
+}
+
+const CHASE_VIEWS: Record<Exclude<CameraMode, 'hood' | 'bumper' | 'cockpit'>, ChaseView> = {
+  chase: { dist: 5, distSpeed: 1.15, height: 1.68, heightSpeed: 0.16, lookH: 1, ahead: 3.5, aheadSpeed: 3, fov: 60, fovGain: 1, yawRate: 4.5, follow: 9.5, drift: 0.9, surge: 0.55, sway: 0.5, lift: 0 },
+  close: { dist: 3.85, distSpeed: 0.45, height: 1.46, heightSpeed: 0.14, lookH: 0.98, ahead: 3.5, aheadSpeed: 3, fov: 65, fovGain: 1.35, yawRate: 6.5, follow: 14, drift: 0.6, surge: 0.8, sway: 0.75, lift: 0 },
+  wide: { dist: 7.6, distSpeed: 1.5, height: 2.45, heightSpeed: 0.1, lookH: 1, ahead: 4.5, aheadSpeed: 3, fov: 62, fovGain: 0.8, yawRate: 3.4, follow: 7.5, drift: 1.1, surge: 0.6, sway: 0.6, lift: 0 },
+  low: { dist: 4.5, distSpeed: 0.7, height: 0.62, heightSpeed: 0.08, lookH: 0.86, ahead: 4, aheadSpeed: 3, fov: 68, fovGain: 1.3, yawRate: 5.5, follow: 12, drift: 1, surge: 0.5, sway: 0.9, lift: 0 },
+  cinematic: { dist: 6.6, distSpeed: 1.6, height: 1.3, heightSpeed: 0.2, lookH: 0.8, ahead: 2, aheadSpeed: 2, fov: 50, fovGain: 1, yawRate: 2.8, follow: 5.5, drift: 2.2, surge: 1.3, sway: 2, lift: 0.55 },
+  high: { dist: 7.4, distSpeed: 1.2, height: 4.7, heightSpeed: 0, lookH: 0.5, ahead: 4.5, aheadSpeed: 4, fov: 56, fovGain: 0.6, yawRate: 3.2, follow: 9, drift: 0.5, surge: 0.4, sway: 0.2, lift: 0 },
+};
+const CHASE_KEYS = Object.keys(CHASE_VIEWS.chase) as (keyof ChaseView)[];
+const isChase = (m: CameraMode): m is keyof typeof CHASE_VIEWS => m in CHASE_VIEWS;
 
 export interface CameraTarget {
   /** Car root position in render space (ground level). */
@@ -27,6 +69,13 @@ export interface CameraTarget {
   hoodH: number;
   noseH: number;
   roofH: number;
+  windshieldZ: number;
+  /** Vertical suspension travel (m). */
+  suspension: number;
+  /** Player steering input, -1 (left) .. 1 (right). */
+  steer: number;
+  /** Driver's eye point in render space while the cockpit is shown, else null. */
+  eye: THREE.Vector3 | null;
 }
 
 export class CameraRig {
@@ -49,7 +98,14 @@ export class CameraRig {
   private driftOffset = 0;
   private height = 1.8;
   private driftBlend = 0;
-  private cineBlend = 0;
+  /** Current third-person framing (eases toward the selected view). */
+  private readonly view: ChaseView = { ...CHASE_VIEWS.chase };
+  /** Smoothed forward acceleration and cornering force, -1..1. */
+  private accel = 0;
+  private corner = 0;
+  private prevV = 0;
+  private prevYaw = 0;
+  private steer = 0;
   private chaseInit = false;
   private dip = 0;
   private dipVel = 0;
@@ -73,13 +129,13 @@ export class CameraRig {
   cycle(): CameraMode {
     const prev = this.mode;
     this.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length];
-    // chase <-> cinematic blend smoothly; cockpit cameras cut.
-    if (!(prev === 'chase' && this.mode === 'cinematic')) this.initialised = false;
+    // Third-person views blend smoothly; mounted cameras cut.
+    if (!(isChase(prev) && isChase(this.mode))) this.initialised = false;
     return this.mode;
   }
 
   setMode(m: CameraMode): void {
-    const blend = (this.mode === 'chase' || this.mode === 'cinematic') && (m === 'chase' || m === 'cinematic');
+    const blend = isChase(this.mode) && isChase(m);
     this.mode = m;
     if (!blend) this.initialised = false;
   }
@@ -114,7 +170,19 @@ export class CameraRig {
     if (!this.initialised) {
       this.camYaw = t.yaw;
       this.driftOffset = 0;
+      this.prevV = t.vF;
+      this.prevYaw = t.yaw;
     }
+    // Weight transfer felt by the camera: smoothed, limited, and off with reduced motion.
+    const yawStep = Math.atan2(Math.sin(t.yaw - this.prevYaw), Math.cos(t.yaw - this.prevYaw));
+    const calm = this.reducedMotion || t.airborne;
+    const accelT = calm ? 0 : clamp((t.vF - this.prevV) / dt / 28, -1, 1);
+    const cornerT = calm ? 0 : clamp((-yawStep / dt) * t.vF / 30, -1, 1); // + = turning right
+    this.prevV = t.vF;
+    this.prevYaw = t.yaw;
+    this.accel += (accelT - this.accel) * damp(3.5, dt);
+    this.corner += (cornerT - this.corner) * damp(3.5, dt);
+    this.steer += ((calm ? 0 : t.steer) - this.steer) * damp(4, dt);
 
     // Shake: only impacts and a faint high-speed rumble, scaled by the user setting.
     this.impulse *= Math.exp(-6 * dt);
@@ -127,40 +195,44 @@ export class CameraRig {
     this.dip += this.dipVel * dt;
 
     let baseFov = 60;
-    if (this.mode === 'chase' || this.mode === 'cinematic') {
-      const cine = this.mode === 'cinematic';
-      // Smoothly blend chase <-> cinematic framing instead of snapping between them.
-      this.cineBlend += ((cine ? 1 : 0) - this.cineBlend) * damp(this.chaseInit ? 2.5 : 100, dt);
-      const cb = this.cineBlend;
+    let fovGain = 1;
+    if (isChase(this.mode)) {
+      // Ease every framing number toward the selected view instead of snapping.
+      const goal = CHASE_VIEWS[this.mode], w = this.view;
+      const ease = this.chaseInit ? damp(4, dt) : 1;
+      for (const k of CHASE_KEYS) w[k] += (goal[k] - w[k]) * ease;
       // Camera yaw follows the direction of travel, so during a drift the car's angle is visible.
       const travelYaw = t.yaw - t.slip * (0.25 + 0.35 * this.driftBlend);
       let dy = travelYaw - this.camYaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      const yawRate = lerp(t.airborne ? 2 : 4.5, 2.2, cb);
-      this.camYaw += dy * damp(yawRate, dt);
+      this.camYaw += dy * damp(t.airborne ? Math.min(2, w.yawRate) : w.yawRate, dt);
       const yaw = this.camYaw + back;
       this.fwd.set(Math.sin(yaw), 0, Math.cos(yaw));
       const right = this.tmp.set(-this.fwd.z, 0, this.fwd.x);
-      const driftTarget = clamp(t.slip, -0.7, 0.7) * lerp(0.9, 2.2, cb) * this.driftBlend;
+      const driftTarget = clamp(t.slip, -0.7, 0.7) * w.drift * this.driftBlend;
       this.driftOffset += (driftTarget - this.driftOffset) * damp(2.2, dt);
       const sp = clamp(speed / 90, 0, 1);
-      // v1.2: the camera eases back and down a little at speed (stretches the road) and
-      // tucks in slightly under nitro, so speed reads without hiding the car.
-      const chaseDist = (5.0 + sp * 1.15) * this.distanceScale - this.nitroBlend * 0.35;
-      const cineDist = 7.6 + sp * 1.6;
-      const dist = lerp(chaseDist, cineDist, cb);
-      const targetH = lerp(1.68 + (this.distanceScale - 1) * 1.1 - sp * 0.16, 1.28, cb) + (t.airborne ? 0.45 : 0);
+      // Eases back and down at speed (stretches the road); tucks in under nitro; falls back
+      // a little under power and closes up under braking.
+      const dist = (w.dist + sp * w.distSpeed) * (1 + (this.distanceScale - 1) * 0.9) - this.nitroBlend * 0.35 + this.accel * w.surge;
+      // Taller cars need a taller camera to see over.
+      const tall = Math.max(0, t.roofH - 1.35) * 0.8;
+      const targetH = w.height + tall + (this.distanceScale - 1) * 1.1 - sp * w.heightSpeed + (t.airborne ? 0.45 : 0)
+        + w.lift * Math.max(Math.abs(this.corner), this.driftBlend) * (this.reducedMotion ? 0 : 1);
       this.height += (targetH - this.height) * damp(2.5, dt);
-      const swing = !this.reducedMotion ? Math.sin(this.time * 0.17) * 1.6 * cb : 0;
-      const side = this.driftOffset + swing + 0.9 * cb;
+      // Swings gently to the outside of the bend, opening the view into it.
+      const side = this.driftOffset - (this.corner * 0.5 + this.steer * 0.3) * w.sway;
       const desired = this.desired.set(
         t.position.x - this.fwd.x * dist + right.x * side,
-        t.position.y + this.height + this.dip,
+        t.position.y + Math.max(0.4, this.height + this.dip - this.accel * 0.06 * w.surge),
         t.position.z - this.fwd.z * dist + right.z * side,
       );
-      if (!this.initialised || !this.chaseInit) this.pos.copy(desired);
+      if (!this.initialised || !this.chaseInit) {
+        this.height = targetH;
+        this.pos.copy(desired);
+      }
       // Soft horizontal follow; firmer vertical follow so ramps and crests never hide the car.
-      const kxz = damp(this.reducedMotion ? 13 : lerp(9.5, 4.5, cb), dt);
+      const kxz = damp(this.reducedMotion ? 13 : w.follow, dt);
       this.pos.x += (desired.x - this.pos.x) * kxz;
       this.pos.z += (desired.z - this.pos.z) * kxz;
       this.pos.y += (desired.y - this.pos.y) * damp(t.airborne ? 3.5 : 7, dt);
@@ -172,10 +244,10 @@ export class CameraRig {
         this.pos.x = t.position.x + (ddx / flat) * maxD;
         this.pos.z = t.position.z + (ddz / flat) * maxD;
       }
-      const ahead = lerp(3.5 + sp * 3, 1.2, cb);
+      const ahead = w.ahead + sp * w.aheadSpeed;
       const lookTarget = this.tmp.set(
         t.position.x + this.fwd.x * ahead,
-        t.position.y + lerp(1.0, 0.75, cb) + this.dip * 0.4,
+        t.position.y + w.lookH + tall * 0.5 + this.dip * 0.4 + this.accel * 0.05 * w.surge,
         t.position.z + this.fwd.z * ahead,
       );
       if (!this.initialised || !this.chaseInit) this.look.copy(lookTarget);
@@ -185,38 +257,52 @@ export class CameraRig {
       cam.position.y += sy;
       cam.up.set(0, 1, 0);
       cam.lookAt(this.look);
-      // A touch of roll into drifts; none with reduced motion.
-      if (!this.reducedMotion) cam.rotateZ(-this.driftOffset * 0.02 + sx * 0.3);
-      baseFov = lerp(60, 46, cb);
+      // A touch of roll into drifts and bends; none with reduced motion.
+      if (!this.reducedMotion) cam.rotateZ(-this.driftOffset * 0.02 - this.corner * 0.012 * w.sway + sx * 0.3);
+      baseFov = w.fov;
+      fovGain = w.fovGain;
       this.chaseInit = true;
     } else {
       this.chaseInit = false;
-      // Cockpit-style cameras are rigid to the car body.
+      // Mounted cameras are fixed to the car body.
       const hood = this.mode === 'hood';
+      const cockpit = this.mode === 'cockpit';
       const yaw = t.yaw + back;
       const fx = Math.sin(t.yaw), fz = Math.cos(t.yaw);
-      const zOff = hood ? 0.35 : t.length / 2 + 0.05;
-      const h = hood ? t.hoodH + 0.32 : Math.max(0.5, t.noseH * 0.85);
+      const zOff = hood ? t.windshieldZ + 0.04 : t.length / 2 + 0.05;
+      const h = (hood ? t.hoodH + 0.3 : clamp(t.noseH * 0.72, 0.36, 0.6)) + t.suspension;
       const p = this.cp.set(t.position.x + fx * zOff, t.position.y + h, t.position.z + fz * zOff);
+      let lookPitch = 0, lookYaw = 0;
       if (this.lookBack) {
         // Rear view: from the rear of the car looking backwards.
         p.set(t.position.x - fx * (t.length / 2 - 0.2), t.position.y + t.roofH * 0.85, t.position.z - fz * (t.length / 2 - 0.2));
+      } else if (cockpit && t.eye) {
+        // The driver's head: pushed back under power, forward under braking, outward in bends,
+        // and the eyes turn slightly into the corner. A few centimetres at most.
+        const backward = this.accel * 0.03, out = -this.corner * 0.03;
+        p.copy(t.eye);
+        p.x += -fx * backward - fz * out;
+        p.z += -fz * backward + fx * out;
+        lookPitch = -0.1 + this.accel * 0.008;
+        lookYaw = this.reducedMotion ? 0 : -this.steer * 0.035;
       }
+      const body = cockpit ? 0.85 : 0.8;
       cam.position.copy(p);
-      cam.position.y += sy * 0.5 + this.dip * 0.3;
+      cam.position.y += sy * (cockpit ? 0.25 : 0.5) + this.dip * (cockpit ? 0.08 : 0.3);
       cam.rotation.set(0, 0, 0, 'YXZ');
-      cam.rotation.y = yaw + Math.PI; // three cameras look down -Z
-      cam.rotation.x = (this.lookBack ? t.pitch : -t.pitch) * 0.8 + sy * 0.2;
-      cam.rotation.z = (this.lookBack ? -t.roll : t.roll) * 0.8 + sx * 0.25;
+      cam.rotation.y = yaw + Math.PI + lookYaw; // three cameras look down -Z
+      cam.rotation.x = (this.lookBack ? t.pitch : -t.pitch) * body + sy * 0.2 + lookPitch;
+      cam.rotation.z = (this.lookBack ? t.roll : -t.roll) * body + sx * 0.25;
       this.pos.copy(cam.position);
-      baseFov = hood ? 70 : 74;
+      baseFov = cockpit ? 69 : hood ? 70 : 76;
+      fovGain = this.lookBack ? 0 : cockpit ? 0.55 : hood ? 1 : 1.3;
     }
 
     // Speed-responsive field of view, with a nitro kick.
     // v1.2: a stronger, eased curve (little change in town, widening at motorway speed).
     const fx = this.speedEffects ? 1 : 0.45;
-    const targetFov = this.reducedMotion ? baseFov : baseFov + clamp((speed - 7) / 87, 0, 1) ** 1.55 * 11 * fx + this.nitroBlend * 6.5 * fx + (t.airborne ? 1.6 : 0);
-    this.fov = lerp(this.fov, targetFov, damp(2.5, dt));
+    const targetFov = this.reducedMotion ? baseFov : baseFov + (clamp((speed - 7) / 87, 0, 1) ** 1.55 * 11 + this.nitroBlend * 6.5) * fx * fovGain + (t.airborne ? 1.6 : 0);
+    this.fov = this.initialised ? lerp(this.fov, targetFov, damp(2.5, dt)) : targetFov;
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;
       cam.updateProjectionMatrix();

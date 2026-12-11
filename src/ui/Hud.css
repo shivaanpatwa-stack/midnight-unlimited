@@ -126,3 +126,10 @@
   .hud::before, .hud-integrity progress::-webkit-progress-value { transition: none; }
 }
 .reduce-motion .hud-integrity progress::-webkit-progress-value { transition: none; }
+
+/* Camera name: briefly at top centre, clear of the integrity panel. */
+.hud .hud-camera { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); padding: 7px 16px; background: rgba(8, 10, 16, 0.72); color: #f3f1ea; font: 600 15px/1.2 system-ui, sans-serif; letter-spacing: 0.02em; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
+.hud .hud-camera.on { opacity: 1; }
+
+/* Driver's seat: the dashboard replaces the speed panel, which would cover it. */
+.hud.cockpit-hud .hud-speed { display: none; }
